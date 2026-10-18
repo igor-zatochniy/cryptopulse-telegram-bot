@@ -530,7 +530,7 @@ func (a *App) markNotificationJobSentOnce(ctx context.Context, job NotificationJ
 	if _, err := tx.ExecContext(
 		ctx,
 		`UPDATE subscribers
-		 SET last_sent = date_trunc('minute', $2::timestamptz),
+		 SET last_sent = GREATEST(last_sent, date_trunc('minute', $2::timestamptz)),
 		     cron_claimed_until = NULL,
 		     delivery_suspended_until = NULL
 		 WHERE chat_id = $1 AND $3 <> 'price_alert'`,

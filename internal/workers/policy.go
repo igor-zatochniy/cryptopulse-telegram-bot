@@ -3,7 +3,9 @@ package workers
 
 import (
 	"fmt"
+	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -61,10 +63,14 @@ func PostgresInterval(duration time.Duration) string {
 	return fmt.Sprintf("%d seconds", int(duration.Seconds()))
 }
 
-// TruncateError обмежує текст помилки перед збереженням у durable queue.
+// TruncateError обмежує розмір помилки в байтах, зберігаючи коректний UTF-8.
 func TruncateError(text string, limit int) string {
+	text = strings.ToValidUTF8(text, "?")
 	if limit <= 0 || len(text) <= limit {
 		return text
+	}
+	for limit > 0 && !utf8.RuneStart(text[limit]) {
+		limit--
 	}
 	return text[:limit]
 }
