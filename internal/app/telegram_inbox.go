@@ -345,6 +345,10 @@ func (a *App) processTelegramUpdateJob(ctx context.Context, job TelegramUpdateJo
 		}()
 
 		processCtx = withTelegramReplyCollector(processCtx, replyCollector)
+		// Чужу команду позначаємо обробленою, не змінюючи версії налаштувань.
+		if !a.acceptsTelegramCommand(update.Message) {
+			return
+		}
 		apply, err := allowTelegramMutation(processCtx, tx, job, update)
 		if err != nil {
 			processingErr = err

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/igor-zatochniy/cryptopulse-telegram-bot/internal/storage"
 )
@@ -82,9 +83,31 @@ func TestIntegrationCrossingCaptureHasNoDeliveryBatchLimit(t *testing.T) {
 	if _, err := a.persistMarketPrice(ctx, "BTCUSDT", 104); err != nil {
 		t.Fatal(err)
 	}
-	for range 5 {
-		if _, err := a.processPriceAlertCrossings(ctx); err != nil && !errors.Is(err, context.DeadlineExceeded) {
+	waitCtx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	for {
+		var jobs int
+		if err := db.QueryRowContext(waitCtx, `SELECT COUNT(*) FROM notification_jobs`).Scan(&jobs); err != nil {
+			t.Fatalf("wait for 100 notification jobs: %v", err)
+		}
+		if jobs == 100 {
+			break
+		}
+		if jobs > 100 {
+			t.Fatalf("created %d jobs while one chat is locked, want 100", jobs)
+		}
+		// Окремий deadline дозволяє розпізнати скасування запиту драйвером.
+		attemptCtx, attemptCancel := context.WithTimeout(waitCtx, 2*time.Second)
+		_, err := a.processPriceAlertCrossings(attemptCtx)
+		timedOut := errors.Is(attemptCtx.Err(), context.DeadlineExceeded)
+		attemptCancel()
+		if err != nil && !timedOut && !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatal(err)
+		}
+		select {
+		case <-waitCtx.Done():
+			t.Fatalf("waiting for 100 notification jobs: %v (last count %d)", waitCtx.Err(), jobs)
+		case <-time.After(20 * time.Millisecond):
 		}
 	}
 	assertSQLCount(t, db, 100, `SELECT COUNT(*) FROM notification_jobs`)
@@ -97,6 +120,7 @@ func TestIntegrationCrossingCaptureHasNoDeliveryBatchLimit(t *testing.T) {
 		t.Fatalf("remaining crossing: %d, %v", n, err)
 	}
 	assertSQLCount(t, db, 101, `SELECT COUNT(*) FROM notification_jobs`)
+	assertSQLCount(t, db, 0, `SELECT COUNT(*) FROM price_alert_crossings`)
 }
 
 func TestIntegrationCrossingPersistenceIsAtomicWithPrice(t *testing.T) {

@@ -112,7 +112,7 @@ flowchart LR
 
 ## Технологічний стек
 
-- Go 1.26.9
+- Go 1.26.10
 - PostgreSQL
 - Telegram Bot API
 - Binance public ticker API
@@ -223,7 +223,7 @@ goose -dir migrations postgres "$DATABASE_URL" up
 
 ## Локальна розробка
 
-Встановіть Go 1.26.9 або дозвольте Go toolchain directive завантажити потрібну версію автоматично.
+Встановіть Go 1.26.10 або дозвольте Go toolchain directive завантажити потрібну версію автоматично.
 
 ```bash
 go mod download

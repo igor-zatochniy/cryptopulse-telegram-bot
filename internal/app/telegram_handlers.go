@@ -163,17 +163,13 @@ func (a *App) processTelegramUpdateWithDB(
 		return
 	}
 
-	if update.Message == nil {
+	if update.Message == nil || !a.acceptsTelegramCommand(update.Message) {
 		return
 	}
 	chatID := update.Message.Chat.ID
 	lang := a.getLangWithDB(ctx, db, chatID)
 
 	cmd := update.Message.Command()
-	if strings.Contains(cmd, "@") {
-		cmd = strings.Split(cmd, "@")[0]
-	}
-
 	switch cmd {
 	case "alerts", "allerts":
 		return a.handlePriceAlertCommand(ctx, db, update, lang)
@@ -232,6 +228,14 @@ func (a *App) processTelegramUpdateWithDB(
 	}
 
 	return nil
+}
+
+func (a *App) acceptsTelegramCommand(message *tgbotapi.Message) bool {
+	if message == nil {
+		return true
+	}
+	_, recipient, addressed := strings.Cut(message.CommandWithAt(), "@")
+	return !addressed || (a.bot != nil && strings.EqualFold(recipient, a.bot.Self.UserName))
 }
 
 func (a *App) unsubscribe(ctx context.Context, db databaseExecutor, chatID int64) error {
