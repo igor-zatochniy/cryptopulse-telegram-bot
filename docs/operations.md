@@ -162,6 +162,24 @@ sudo netfilter-persistent reload
 
 Якщо Koyeb змінить outbound IP, `/ready` почне повертати error. У такому випадку потрібно оновити allow-rule для нового egress IP або перейти на managed PostgreSQL/private networking/static egress.
 
+## Перевірка сертифіката PostgreSQL
+
+`sslmode=require` шифрує трафік, але не перевіряє, що на іншому кінці саме ваш сервер. Якщо з'єднання
+Koyeb -> Hetzner проходить через public internet, використовуйте `sslmode=verify-full`.
+
+Не змінюйте режим до підготовки сертифіката: інакше застосунок не підключиться до БД і не стартує.
+
+1. Сертифікат PostgreSQL має містити саме той hostname або IP, який указано в `DATABASE_URL`.
+2. Якщо сертифікат видав public CA, додаткові файли не потрібні: distroless image містить системні CA.
+3. Для власного CA додайте його сертифікат у контейнер як файл і вкажіть шлях через `sslrootcert`.
+4. Перевірте параметри до redeploy і лише потім оновіть `DATABASE_URL` у Koyeb:
+
+```bash
+psql "postgres://<user>@<database_host>:5432/<database_name>?sslmode=verify-full&sslrootcert=<ca_file>" -c "SELECT 1;"
+```
+
+Для rollback поверніть попередній `DATABASE_URL`.
+
 ## Backup
 
 Робіть backup перед кожною schema migration і перед ризиковими змінами firewall/networking.
@@ -245,6 +263,9 @@ go test -tags=integration ./...
 - permanent Telegram error -> unsubscribe;
 - transient Telegram error -> retry later без оновлення `last_sent`;
 - exhausted transient errors -> тимчасовий cooldown через `delivery_suspended_until`.
+- ціновий алерт переживає недоступність Telegram і завершується помилкою лише після 24-годинного вікна.
+- перетворення групи на супергрупу: підписка, алерти й недоставлені повідомлення переходять на новий chat ID.
+- webhook не чекає спільний рядок `telegram_update_stream`, а епоха змінюється один раз навіть за паралельних updates.
 - unsubscribe cancellation: активний scheduled job переходить у `canceled` і не надсилається після підтвердження відписки.
 - notification outbox retention: `sent` і `canceled` jobs 30 днів, `failed` jobs 90 днів.
 - telegram webhook inbox: update зберігається до `200 OK`, worker переводить його в `processed`.
@@ -276,6 +297,9 @@ curl -X POST \
 - `409 Conflict`: попередній cron run ще виконується.
 - `429 Too Many Requests`: rate limit.
 - `500 Internal Server Error`: помилка DB або оновлення cron state.
+
+Один run створює до 500 jobs. Якщо due subscribers більше або частина пачок завершилася помилкою, решту
+обробить наступний виклик. Стабільний backlog означає, що cron треба викликати частіше або бракує швидкості доставки.
 
 ## Цінові алерти
 
@@ -336,7 +360,8 @@ SELECT COUNT(*) FROM price_alert_crossings;
 їхні crossings очищаються наступним циклом. Порожня таблиця означає відсутність цієї відкладеної роботи.
 
 `telegram_mutation_versions` зберігає останню застосовану версію для subscription/interval/language,
-а `telegram_update_stream` визначає епоху після тижня без нових updates. Обидві таблиці входять до backup.
+а `telegram_update_stream` визначає епоху після тижня без збережених updates. Для швидкості webhook
+`last_received_at` оновлюється не частіше ніж раз на годину, тому його відставання до години є нормальним. Обидві таблиці входять до backup.
 Не скидайте епоху чи версії для ручного replay; це може дозволити старій команді змінити нове налаштування.
 Міграція 012 відновлює доступні версії з processed inbox rows під час upgrade.
 

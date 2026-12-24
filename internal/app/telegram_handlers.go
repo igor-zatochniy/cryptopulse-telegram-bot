@@ -167,6 +167,9 @@ func (a *App) processTelegramUpdateWithDB(
 		return
 	}
 	chatID := update.Message.Chat.ID
+	if newChatID := update.Message.MigrateToChatID; newChatID != 0 && newChatID != chatID {
+		return migrateTelegramChat(ctx, db, chatID, newChatID)
+	}
 	lang := a.getLangWithDB(ctx, db, chatID)
 
 	cmd := update.Message.Command()

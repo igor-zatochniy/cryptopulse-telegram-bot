@@ -63,7 +63,9 @@ Production-орієнтований Telegram-сервіс на Go. Він від
 
 Створення алерта, reply outbox і завершення inbox атомарні. Спрацювання та створення notification job також атомарні.
 Унікальний job на алерт не є гарантією exactly-once Telegram delivery: при неоднозначному мережевому результаті
-залишається обмеження зовнішнього API. Статуси доставки видно у списку; exhausted job не створюється заново.
+залишається обмеження зовнішнього API. Якщо Telegram недоступний, доставка алерта повторюється до 24 годин від спрацювання:
+пауза зростає до 10 хвилин, а коли відповідь втрачено й невідомо, чи повідомлення прийнято, — до 2 годин.
+Статуси доставки видно у списку; job, що вичерпав це вікно, не створюється заново.
 Завершені алерти зберігаються 90 днів і видаляються лише після очищення пов'язаних notification jobs.
 Активні алерти зберігаються до спрацювання або скасування.
 Результати доставки: `cryptopulse_price_alert_deliveries_total{status}`; лічильники cron залишаються лише для регулярної розсилки.
@@ -112,7 +114,7 @@ flowchart LR
 
 ## Технологічний стек
 
-- Go 1.26.10
+- Go 1.26.12
 - PostgreSQL
 - Telegram Bot API
 - Binance public ticker API
@@ -153,7 +155,7 @@ flowchart LR
 | --- | --- | --- | --- |
 | `/live` | `GET` | none | Liveness check. Не звертається до зовнішніх залежностей. |
 | `/ready` | `GET` | none | Readiness check. Перевіряє підключення до PostgreSQL. |
-| `/webhook` | `POST` | `X-Telegram-Bot-Api-Secret-Token` | Зберігає Telegram update у durable inbox перед `200 OK`. |
+| `/webhook` | `POST` | `X-Telegram-Bot-Api-Secret-Token` | Зберігає команди, callbacks і перетворення групи на супергрупу в durable inbox перед `200 OK`; інші повідомлення не зберігає. |
 | `/cron` | `POST` | `Authorization: Bearer <CRON_SECRET>` | Створює durable notification jobs для due subscribers; доставку виконують фонові workers. |
 | `/metrics` | `GET` | `Authorization: Bearer <METRICS_SECRET>` | Prometheus metrics. |
 
@@ -169,7 +171,7 @@ cp .env.example .env
 
 | Variable | Обов'язкова | Опис |
 | --- | --- | --- |
-| `DATABASE_URL` | yes | PostgreSQL connection string. У production використовуйте `sslmode=require`. |
+| `DATABASE_URL` | yes | PostgreSQL connection string. У production використовуйте щонайменше `sslmode=require`, а для перевірки сертифіката сервера — [`verify-full`](docs/operations.md#перевірка-сертифіката-postgresql). |
 | `TELEGRAM_APITOKEN` | yes | Telegram bot token від BotFather. |
 | `WEBHOOK_SECRET_TOKEN` | yes | Secret, який очікується від Telegram webhook requests. |
 | `CRON_SECRET` | yes | Bearer secret для `/cron`. |
@@ -223,7 +225,7 @@ goose -dir migrations postgres "$DATABASE_URL" up
 
 ## Локальна розробка
 
-Встановіть Go 1.26.10 або дозвольте Go toolchain directive завантажити потрібну версію автоматично.
+Встановіть Go 1.26.12 або дозвольте Go toolchain directive завантажити потрібну версію автоматично.
 
 ```bash
 go mod download
@@ -303,6 +305,7 @@ curl -H "Authorization: Bearer $METRICS_SECRET" \
 - `/live` залишається lightweight для liveness checks.
 - `/ready` повертає помилку, якщо PostgreSQL недоступний.
 - `/cron` відхиляє unauthorized calls і overlapping runs через PostgreSQL advisory lock.
+- Один виклик `/cron` створює до 500 notification jobs (5 пачок по 100); решта due subscribers чекає наступного виклику.
 - Permanent Telegram delivery errors відписують недоступних користувачів.
 - Transient Telegram errors не оновлюють `last_sent`, щоб дозволити наступну спробу.
 - Бот показує час останнього успішного отримання ціни та позначає дані старші за одну хвилину як застарілі.
@@ -313,7 +316,7 @@ curl -H "Authorization: Bearer $METRICS_SECRET" \
 - Telegram webhook requests потребують `WEBHOOK_SECRET_TOKEN`.
 - Cron і metrics endpoints потребують різних Bearer secrets.
 - Тіло webhook request має обмеження за розміром.
-- Webhook повертає `200 OK` тільки після збереження update у PostgreSQL.
+- Webhook повертає `200 OK` на команду або callback тільки після збереження update у PostgreSQL. Текст звичайних повідомлень не зберігається.
 - HTTP methods явно перевіряються.
 - Cron має глобальний rate limit. Webhook limiter використовує видимий `RemoteAddr`; за reverse proxy це може бути спільний proxy-level budget.
 - PostgreSQL не має бути відкритим у public internet. У production обмежуйте `5432/tcp` trusted egress IPs, private networking або VPN.
@@ -332,7 +335,7 @@ curl -H "Authorization: Bearer $METRICS_SECRET" \
 - Завершення inbox/outbox job перевіряє поточний claim state, тому stale worker не може перезаписати результат свіжого claim.
 - Уже збережені updates одного chat обробляються послідовно між replicas через SQL claim rule і PostgreSQL advisory lock.
 - Підписка, інтервал і мова мають окремі версії: запізніла стара команда не перезаписує новіше налаштування. Вона завершується без повторної mutation і без застарілого підтвердження; callback отримує порожній ACK.
-- Після семи днів без нових updates починається нова епоха IDs, тому нові менші Telegram IDs не блокуються старими версіями. Версії попередньої епохи залишаються в БД.
+- Після семи днів без збережених updates починається нова епоха IDs, тому нові менші Telegram IDs не блокуються старими версіями. Версії попередньої епохи залишаються в БД.
 - Вибір інтервалу не вмикає підписку; передумови перевіряються під час обробки. Відхилений вибір не повторюється автоматично після пізнішого надходження `/subscribe`. Старий callback не змінює інтервал новішої підписки.
 - Мова користувача читається з PostgreSQL під час обробки update, без локального per-replica cache.
 - Telegram sends виконуються поза database transactions.
@@ -340,7 +343,9 @@ curl -H "Authorization: Bearer $METRICS_SECRET" \
 - Успішні sends оновлюють `last_sent`; невдалі sends не оновлюють.
 - `/unsubscribe` атомарно вимикає підписку та скасовує активний scheduled job; notification worker повторно перевіряє підписку під per-chat advisory lock.
 - Transient retry очищає subscriber claim, але pending outbox job не дозволяє створити другу active job для того самого chat.
-- Після вичерпання transient retry attempts підписник тимчасово призупиняється через `delivery_suspended_until`.
+- Після вичерпання transient retry attempts планового сповіщення підписник тимчасово призупиняється через `delivery_suspended_until`. Цінові алерти повторюються до 24 годин і забираються workers раніше за планові сповіщення.
+- Відповідь, яку Telegram відхилив із кодом 400, не повторюється й не затримує наступні відповіді того самого chat.
+- Після перетворення групи на супергрупу підписка, алерти й недоставлені повідомлення переносяться на новий chat ID: за service message або за відповіддю Telegram на send. Наявні налаштування супергрупи не перезаписуються старішими.
 - Outbox retention видаляє `sent` і `canceled` jobs після 30 днів, а `failed` jobs після 90 днів; `pending` і `sending` jobs не видаляються.
 - Inbox retention видаляє `processed` updates після 7 днів, а `failed` updates після 30 днів; `pending` і `processing` updates не видаляються.
 - Reply outbox retention видаляє `sent` replies після 7 днів, а `failed` replies після 30 днів.

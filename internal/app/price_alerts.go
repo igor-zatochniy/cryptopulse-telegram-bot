@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"regexp"
 	"strconv"
@@ -39,6 +40,12 @@ type priceAlert struct {
 	Target   float64
 	Status   string
 	Delivery string
+}
+
+type priceAlertCrossing struct {
+	alert priceAlert
+	price float64
+	at    time.Time
 }
 
 func alertSymbol(raw string) (string, bool) {
@@ -203,6 +210,7 @@ func (a *App) processPriceAlertCrossings(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	created := 0
+	var failures error
 	var afterID int64
 	for {
 		rows, err := a.db.QueryContext(dbCtx, `SELECT pa.id, pa.chat_id, pc.price, pc.observed_at
@@ -211,14 +219,9 @@ func (a *App) processPriceAlertCrossings(ctx context.Context) (int, error) {
 		if err != nil {
 			return created, err
 		}
-		type crossing struct {
-			alert priceAlert
-			price float64
-			at    time.Time
-		}
-		var candidates []crossing
+		var candidates []priceAlertCrossing
 		for rows.Next() {
-			var candidate crossing
+			var candidate priceAlertCrossing
 			if err := rows.Scan(&candidate.alert.ID, &candidate.alert.ChatID, &candidate.price, &candidate.at); err != nil {
 				_ = rows.Close()
 				return created, err
@@ -231,23 +234,146 @@ func (a *App) processPriceAlertCrossings(ctx context.Context) (int, error) {
 			return created, err
 		}
 		if len(candidates) == 0 {
-			return created, nil
+			return created, failures
 		}
-		for _, candidate := range candidates {
-			triggered, err := a.triggerPriceAlert(dbCtx, candidate.alert, candidate.price, candidate.at)
-			if err != nil {
-				return created, err
-			}
-			if triggered {
-				created++
-			}
-			// Зайняті chats не блокують наступну пачку; їхні rows залишаються для повтору.
-			afterID = candidate.alert.ID
+		triggered, err := a.triggerPriceAlertBatch(dbCtx, candidates)
+		if err != nil && dbCtx.Err() == nil {
+			// Один некоректний алерт не має зупиняти решту пачки.
+			slog.Warn("price alert batch failed; processing alerts one by one", "alerts", len(candidates), "error", err)
+			triggered, err = a.triggerPriceAlertsSeparately(dbCtx, candidates)
 		}
+		created += triggered
+		if dbCtx.Err() != nil {
+			return created, errors.Join(failures, err, dbCtx.Err())
+		}
+		failures = errors.Join(failures, err)
+		// Зайняті chats не блокують наступну пачку; їхні rows залишаються для повтору.
+		afterID = candidates[len(candidates)-1].alert.ID
 	}
 }
 
-// Кожне спрацювання фіксується окремо: timeout пачки не скасовує вже створені jobs.
+// Пачка фіксується однією транзакцією: після timeout її crossings залишаються для наступного циклу.
+func (a *App) triggerPriceAlertBatch(ctx context.Context, candidates []priceAlertCrossing) (int, error) {
+	tx, err := a.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	ids := make([]int64, len(candidates))
+	lockKeys := make([]int64, len(candidates))
+	prices := make([]float64, len(candidates))
+	observedAt := make([]time.Time, len(candidates))
+	for i, candidate := range candidates {
+		ids[i] = candidate.alert.ID
+		lockKeys[i] = telegramChatAdvisoryLockKey(candidate.alert.ChatID)
+		prices[i] = candidate.price
+		observedAt[i] = candidate.at
+	}
+
+	// Try-lock не чекає, тому пачка не може утворити deadlock. Стан алертів читаємо окремим запитом після lock.
+	rows, err := tx.QueryContext(ctx, `SELECT candidate.id
+		FROM unnest($1::bigint[], $2::bigint[]) AS candidate(id, lock_key)
+		WHERE pg_try_advisory_xact_lock(candidate.lock_key)`, ids, lockKeys)
+	if err != nil {
+		return 0, err
+	}
+	lockedIDs := make([]int64, 0, len(candidates))
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			_ = rows.Close()
+			return 0, err
+		}
+		lockedIDs = append(lockedIDs, id)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return 0, err
+	}
+	if len(lockedIDs) == 0 {
+		return 0, nil
+	}
+
+	rows, err = tx.QueryContext(ctx, `UPDATE price_alerts SET status = 'triggered', trigger_price = crossing.price,
+		triggered_at = crossing.observed_at, updated_at = NOW()
+		FROM unnest($1::bigint[], $2::float8[], $3::timestamptz[]) AS crossing(id, price, observed_at)
+		WHERE price_alerts.id = crossing.id AND price_alerts.id = ANY($4::bigint[]) AND price_alerts.status = 'active'
+		RETURNING price_alerts.id, price_alerts.chat_id, price_alerts.symbol,
+		COALESCE((SELECT s.language_code FROM subscribers AS s WHERE s.chat_id = price_alerts.chat_id), price_alerts.language_code),
+		price_alerts.change_percent, price_alerts.base_price, price_alerts.base_price_at, price_alerts.target_price,
+		crossing.price, crossing.observed_at`, ids, prices, observedAt, lockedIDs)
+	if err != nil {
+		return 0, err
+	}
+	var alertIDs, chatIDs []int64
+	var languages, texts []string
+	var scheduledAt []time.Time
+	for rows.Next() {
+		var triggered priceAlertCrossing
+		alert := &triggered.alert
+		if err := rows.Scan(&alert.ID, &alert.ChatID, &alert.Symbol, &alert.Lang, &alert.Percent, &alert.Base,
+			&alert.BaseAt, &alert.Target, &triggered.price, &triggered.at); err != nil {
+			_ = rows.Close()
+			return 0, err
+		}
+		alertIDs = append(alertIDs, alert.ID)
+		chatIDs = append(chatIDs, alert.ChatID)
+		languages = append(languages, alert.Lang)
+		texts = append(texts, a.priceAlertTriggeredText(*alert, triggered.price, triggered.at))
+		scheduledAt = append(scheduledAt, triggered.at)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return 0, err
+	}
+	if len(alertIDs) == 0 {
+		return 0, nil
+	}
+
+	if _, err := tx.ExecContext(ctx, `INSERT INTO notification_jobs
+		(chat_id, language_code, message_text, scheduled_at, next_attempt_at, kind, price_alert_id)
+		SELECT job.chat_id, job.language_code, job.message_text, job.scheduled_at, NOW(), 'price_alert', job.price_alert_id
+		FROM unnest($1::bigint[], $2::text[], $3::text[], $4::timestamptz[], $5::bigint[])
+			AS job(chat_id, language_code, message_text, scheduled_at, price_alert_id)
+		ORDER BY job.price_alert_id`,
+		chatIDs, languages, texts, scheduledAt, alertIDs); err != nil {
+		return 0, err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM price_alert_crossings WHERE alert_id = ANY($1::bigint[])`, alertIDs); err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return len(alertIDs), nil
+}
+
+func (a *App) triggerPriceAlertsSeparately(ctx context.Context, candidates []priceAlertCrossing) (int, error) {
+	created := 0
+	var failures error
+	for _, candidate := range candidates {
+		triggered, err := a.triggerPriceAlert(ctx, candidate.alert, candidate.price, candidate.at)
+		if err != nil {
+			if ctx.Err() != nil {
+				return created, err
+			}
+			slog.Error("failed to trigger price alert", "alert_id", candidate.alert.ID, "error", err)
+			failures = errors.Join(failures, err)
+			continue
+		}
+		if triggered {
+			created++
+		}
+	}
+	return created, failures
+}
+
+func (a *App) priceAlertTriggeredText(alert priceAlert, price float64, observedAt time.Time) string {
+	return fmt.Sprintf(apptelegram.AlertText(alert.Lang, "triggered_message"),
+		strings.TrimSuffix(alert.Symbol, "USDT"), alert.Percent, alert.Base, alert.Target, price,
+		observedAt.In(a.kyivLoc).Format("02.01.2006 15:04:05"))
+}
+
+// Кожне спрацювання фіксується окремо: timeout не скасовує вже створені jobs.
 func (a *App) triggerPriceAlert(ctx context.Context, candidate priceAlert, price float64, fetchedAt time.Time) (bool, error) {
 	tx, err := a.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -272,9 +398,7 @@ func (a *App) triggerPriceAlert(ctx context.Context, candidate priceAlert, price
 	if err != nil {
 		return false, err
 	}
-	text := fmt.Sprintf(apptelegram.AlertText(alert.Lang, "triggered_message"),
-		strings.TrimSuffix(alert.Symbol, "USDT"), alert.Percent, alert.Base, alert.Target, price,
-		fetchedAt.In(a.kyivLoc).Format("02.01.2006 15:04:05"))
+	text := a.priceAlertTriggeredText(alert, price, fetchedAt)
 	if _, err := tx.ExecContext(ctx, `INSERT INTO notification_jobs
 		(chat_id, language_code, message_text, scheduled_at, next_attempt_at, kind, price_alert_id)
 		VALUES ($1, $2, $3, $4, NOW(), 'price_alert', $5)`,

@@ -64,6 +64,21 @@ func ensureCurrentJobClaimUpdated(result sql.Result, operation string) error {
 	return nil
 }
 
+// createDueNotificationJobs обробляє due subscribers пачками, щоб один cron run не обмежувався першою сотнею.
+// Кожна пачка фіксується окремо: помилка наступної не скасовує вже створені jobs.
+func (a *App) createDueNotificationJobs(ctx context.Context) (int, error) {
+	deadline := time.Now().Add(workers.CronRunBudget)
+	total := 0
+	for batch := 0; batch < workers.CronMaxBatchesPerRun; batch++ {
+		created, err := a.createCronNotificationJobs(ctx)
+		total += created
+		if err != nil || created < workers.CronBatchLimit || !time.Now().Before(deadline) {
+			return total, err
+		}
+	}
+	return total, nil
+}
+
 func (a *App) createCronNotificationJobs(ctx context.Context) (int, error) {
 	dbCtx, dbCancel := context.WithTimeout(ctx, 5*time.Second)
 	defer dbCancel()
@@ -133,6 +148,10 @@ func (a *App) createCronNotificationJobs(ctx context.Context) (int, error) {
 		return 0, err
 	}
 
+	chatIDs := make([]int64, 0, len(dueRows))
+	languages := make([]string, 0, len(dueRows))
+	texts := make([]string, 0, len(dueRows))
+	scheduledAt := make([]time.Time, 0, len(dueRows))
 	for _, due := range dueRows {
 		pricesTextLocal := a.getFormattedPricesFromCache(due.lang)
 		header := fmt.Sprintf(
@@ -146,6 +165,14 @@ func (a *App) createCronNotificationJobs(ctx context.Context) (int, error) {
 			apptelegram.Text(due.lang, "dynamics"),
 		)
 
+		chatIDs = append(chatIDs, due.chatID)
+		languages = append(languages, due.lang)
+		texts = append(texts, text)
+		scheduledAt = append(scheduledAt, due.at)
+	}
+
+	// Один запит на пачку: час транзакції не залежить від кількості одержувачів.
+	if len(chatIDs) > 0 {
 		if _, err := tx.ExecContext(
 			dbCtx,
 			`INSERT INTO notification_jobs (
@@ -155,11 +182,14 @@ func (a *App) createCronNotificationJobs(ctx context.Context) (int, error) {
 				scheduled_at,
 				status,
 				next_attempt_at
-			) VALUES ($1, $2, $3, $4, 'pending', $4)`,
-			due.chatID,
-			due.lang,
-			text,
-			due.at,
+			)
+			SELECT due.chat_id, due.language_code, due.message_text, due.scheduled_at, 'pending', due.scheduled_at
+			FROM unnest($1::bigint[], $2::text[], $3::text[], $4::timestamptz[])
+				AS due(chat_id, language_code, message_text, scheduled_at)`,
+			chatIDs,
+			languages,
+			texts,
+			scheduledAt,
 		); err != nil {
 			appmetrics.DBOperationsTotal.WithLabelValues("create_notification_jobs", "error").Inc()
 			return 0, err
@@ -201,7 +231,7 @@ func (a *App) claimPendingNotificationJob(ctx context.Context) (*NotificationJob
 			OR nj.claimed_until IS NULL
 			OR nj.claimed_until < NOW()
 		)
-		ORDER BY nj.scheduled_at ASC, nj.id ASC
+		ORDER BY (nj.kind = 'price_alert') DESC, nj.scheduled_at ASC, nj.id ASC
 		LIMIT $1`, workers.OutboxClaimCandidateLimit)
 	if err != nil {
 		appmetrics.DBOperationsTotal.WithLabelValues("claim_notification_job", "error").Inc()
@@ -353,6 +383,12 @@ func (a *App) processNotificationJob(ctx context.Context, job NotificationJob) {
 		safeErr := a.safeTelegramError(err)
 		slog.Error("failed to send notification", "kind", job.Kind, "chat_id", job.ChatID, "error", safeErr)
 
+		if newChatID, migrated := migratedTelegramChatID(err, job.ChatID); migrated &&
+			a.followMigratedTelegramChat(ctx, job.ChatID, newChatID) {
+			observeNotificationDelivery(job, "chat_migrated")
+			return
+		}
+
 		if apptelegram.IsPermanentSendError(err) {
 			errorType = "permanent"
 			if markErr := a.markNotificationJobFailed(ctx, job, safeErr, true); markErr != nil {
@@ -362,7 +398,7 @@ func (a *App) processNotificationJob(ctx context.Context, job NotificationJob) {
 					slog.Error("failed to persist permanent notification failure", "chat_id", job.ChatID, "error", markErr)
 				}
 			}
-		} else if job.Attempts >= workers.NotificationJobMaxAttempts {
+		} else if notificationAttemptsExhausted(job, time.Now().UTC(), err) {
 			errorType = "exhausted"
 			if markErr := a.markNotificationJobFailed(ctx, job, safeErr, false); markErr != nil {
 				if errors.Is(markErr, errJobOwnershipLost) {
@@ -372,7 +408,7 @@ func (a *App) processNotificationJob(ctx context.Context, job NotificationJob) {
 				}
 			}
 		} else {
-			if markErr := a.markNotificationJobRetry(ctx, job, err); markErr != nil {
+			if markErr := a.retryNotificationJobAfter(ctx, job, err, notificationSendRetryDelay(job, err)); markErr != nil {
 				if errors.Is(markErr, errJobOwnershipLost) {
 					slog.Warn("ignored stale notification retry result", "job_id", job.ID, "attempts", job.Attempts)
 				} else {
@@ -470,7 +506,7 @@ func (a *App) ensureNotificationJobClaimCurrent(ctx context.Context, job Notific
 }
 
 func (a *App) deferNotificationJob(ctx context.Context, job NotificationJob, processingErr error) {
-	if job.Attempts >= workers.NotificationJobMaxAttempts {
+	if notificationAttemptsExhausted(job, time.Now().UTC(), processingErr) {
 		if err := a.markNotificationJobFailed(ctx, job, processingErr, false); err != nil {
 			if errors.Is(err, errJobOwnershipLost) {
 				slog.Warn("ignored stale notification failure result", "job_id", job.ID, "attempts", job.Attempts)
@@ -552,6 +588,15 @@ func (a *App) markNotificationJobSentOnce(ctx context.Context, job NotificationJ
 }
 
 func (a *App) markNotificationJobRetry(ctx context.Context, job NotificationJob, sendErr error) error {
+	return a.retryNotificationJobAfter(ctx, job, sendErr, telegramRetryDelay(job.Attempts, sendErr))
+}
+
+func (a *App) retryNotificationJobAfter(
+	ctx context.Context,
+	job NotificationJob,
+	sendErr error,
+	delay time.Duration,
+) error {
 	dbCtx, dbCancel := finalizationContext(ctx, 5*time.Second)
 	defer dbCancel()
 	safeErr := a.safeTelegramError(sendErr)
@@ -565,7 +610,6 @@ func (a *App) markNotificationJobRetry(ctx context.Context, job NotificationJob,
 		_ = tx.Rollback()
 	}()
 
-	delay := telegramRetryDelay(job.Attempts, sendErr)
 	result, err := tx.ExecContext(
 		dbCtx,
 		`UPDATE notification_jobs

@@ -351,10 +351,22 @@ func (a *App) processTelegramReply(ctx context.Context, job TelegramReplyJob) {
 		return
 	}
 
+	newChatID, chatMigrated := migratedTelegramChatID(sendErr, job.ChatID)
+	if chatMigrated && a.followMigratedTelegramChat(ctx, job.ChatID, newChatID) {
+		appmetrics.TelegramRepliesTotal.WithLabelValues("chat_migrated").Inc()
+		return
+	}
+
 	safeErr := a.safeTelegramError(sendErr)
 	errorType := "transient"
 	if apptelegram.IsPermanentSendError(sendErr) {
 		errorType = "permanent"
+		if err := a.markTelegramReplyFailed(ctx, job, safeErr); err != nil {
+			logTelegramReplyFinalizationError("failure", job, err)
+		}
+	} else if !chatMigrated && apptelegram.IsRejectedRequest(sendErr) {
+		// Без повтору: інакше ця відповідь лише затримувала б наступні в тому самому chat.
+		errorType = "rejected"
 		if err := a.markTelegramReplyFailed(ctx, job, safeErr); err != nil {
 			logTelegramReplyFinalizationError("failure", job, err)
 		}

@@ -247,6 +247,9 @@ func TestIntegrationPriceAlertFailuresPreserveSubscriberState(t *testing.T) {
 			if _, err := evaluatePriceAlertQuoteForTest(app, "BTCUSDT", 105); err != nil {
 				t.Fatal(err)
 			}
+			// Тимчасові помилки завершують алерт лише після вікна доставки.
+			requireSQL(t, db, `UPDATE notification_jobs SET scheduled_at = NOW() - $1::interval`,
+				workers.PostgresInterval(workers.PriceAlertDeliveryWindow))
 			for attempt := 1; attempt <= workers.NotificationJobMaxAttempts; attempt++ {
 				job, err := app.claimPendingNotificationJob(context.Background())
 				if err != nil || job == nil {

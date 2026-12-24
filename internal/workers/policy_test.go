@@ -3,6 +3,7 @@ package workers
 import (
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 )
 
@@ -56,5 +57,25 @@ func TestLockConnectionBudgetCoversEveryLongLivedHolder(t *testing.T) {
 			DatabaseLockPoolMaxOpenConnections,
 			requiredConnections,
 		)
+	}
+}
+
+func TestUncertainDeliveryRetryDelayGrowsAndBoundsDuplicates(t *testing.T) {
+	for attempts, want := range map[int]time.Duration{
+		0: time.Minute, 1: time.Minute, 2: 2 * time.Minute, 5: 16 * time.Minute,
+		7: 64 * time.Minute, 8: 2 * time.Hour, 1000: 2 * time.Hour,
+	} {
+		if got := UncertainDeliveryRetryDelay(attempts); got != want {
+			t.Errorf("UncertainDeliveryRetryDelay(%d) = %s, want %s", attempts, got, want)
+		}
+	}
+
+	sends, elapsed := 1, time.Duration(0)
+	for elapsed < PriceAlertDeliveryWindow {
+		elapsed += UncertainDeliveryRetryDelay(sends)
+		sends++
+	}
+	if sends > 20 {
+		t.Fatalf("one alert can be sent %d times while Telegram responses are lost", sends)
 	}
 }

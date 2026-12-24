@@ -128,6 +128,7 @@ func IntervalKeyboard(language string) tgbotapi.InlineKeyboardMarkup {
 			tgbotapi.NewInlineKeyboardButtonData("3 "+hours, "int_180"),
 			tgbotapi.NewInlineKeyboardButtonData("6 "+hours, "int_360"),
 			tgbotapi.NewInlineKeyboardButtonData("12 "+hours, "int_720"),
+			tgbotapi.NewInlineKeyboardButtonData("24 "+hours, "int_1440"),
 		),
 	)
 }
@@ -141,6 +142,13 @@ func LanguageKeyboard() tgbotapi.InlineKeyboardMarkup {
 			tgbotapi.NewInlineKeyboardButtonData("🇷🇺 RU", "setlang_ru"),
 		),
 	)
+}
+
+// IsRejectedRequest визначає відмову Telegram, яку повтор того самого запиту не виправить:
+// наприклад, повідомлення для редагування вже видалено.
+func IsRejectedRequest(err error) bool {
+	var telegramError *tgbotapi.Error
+	return errors.As(err, &telegramError) && telegramError.Code == http.StatusBadRequest
 }
 
 // IsPermanentSendError визначає помилки, після яких Telegram chat більше недоступний.

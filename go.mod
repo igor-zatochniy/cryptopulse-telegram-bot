@@ -2,7 +2,7 @@ module github.com/igor-zatochniy/cryptopulse-telegram-bot
 
 go 1.26.0
 
-toolchain go1.26.10
+toolchain go1.26.12
 
 require (
 	github.com/go-telegram-bot-api/telegram-bot-api/v5 v5.5.1

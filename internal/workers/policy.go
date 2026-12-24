@@ -55,12 +55,33 @@ const (
 	GracefulShutdownTimeout                    = 30 * time.Second
 )
 
+const (
+	// CronMaxBatchesPerRun разом із CronBatchLimit обмежує один cron run 500 підписниками.
+	CronMaxBatchesPerRun = 5
+	// CronRunBudget лишає час завершити останню пачку до 10-секундного HTTP write timeout.
+	CronRunBudget = 4 * time.Second
+	// PriceAlertDeliveryWindow обмежує повтори одноразового алерта, який не можна створити заново.
+	PriceAlertDeliveryWindow = 24 * time.Hour
+	// PriceAlertUncertainRetryMaxDelay обмежує паузу, коли невідомо, чи Telegram прийняв повідомлення.
+	PriceAlertUncertainRetryMaxDelay = 2 * time.Hour
+)
+
 // PostgresInterval перетворює duration на безпечний interval-параметр PostgreSQL.
 func PostgresInterval(duration time.Duration) string {
 	if duration <= 0 {
 		return "0 seconds"
 	}
 	return fmt.Sprintf("%d seconds", int(duration.Seconds()))
+}
+
+// UncertainDeliveryRetryDelay подвоює паузу з кожною спробою: тривала втрата відповідей Telegram
+// не повинна перетворюватися на часті дублікати вже прийнятого повідомлення.
+func UncertainDeliveryRetryDelay(attempts int) time.Duration {
+	delay := time.Minute
+	for ; attempts > 1 && delay < PriceAlertUncertainRetryMaxDelay; attempts-- {
+		delay *= 2
+	}
+	return min(delay, PriceAlertUncertainRetryMaxDelay)
 }
 
 // TruncateError обмежує розмір помилки в байтах, зберігаючи коректний UTF-8.

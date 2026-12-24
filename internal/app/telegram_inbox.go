@@ -38,6 +38,14 @@ func telegramUpdateChatID(update tgbotapi.Update) (int64, bool) {
 	return 0, false
 }
 
+// telegramUpdateNeedsProcessing має охоплювати всі updates, які обробляє processTelegramUpdateWithDB.
+func telegramUpdateNeedsProcessing(update tgbotapi.Update) bool {
+	if update.CallbackQuery != nil {
+		return true
+	}
+	return update.Message != nil && (update.Message.IsCommand() || update.Message.MigrateToChatID != 0)
+}
+
 func telegramShardIndex(chatID int64, shardCount int) int {
 	if shardCount <= 1 {
 		return 0
@@ -79,10 +87,18 @@ func (a *App) saveTelegramUpdate(ctx context.Context, update tgbotapi.Update, pa
 	defer func() { _ = tx.Rollback() }()
 	// Telegram може почати нову послідовність IDs після тижня без updates.
 	var epoch int64
-	if err := tx.QueryRowContext(dbCtx, `SELECT epoch + CASE
-		WHEN last_received_at < clock_timestamp() - INTERVAL '7 days' THEN 1 ELSE 0 END
-		FROM telegram_update_stream WHERE singleton = TRUE FOR UPDATE`).Scan(&epoch); err != nil {
+	var epochExpired bool
+	if err := tx.QueryRowContext(dbCtx, `SELECT epoch, last_received_at < clock_timestamp() - INTERVAL '7 days'
+		FROM telegram_update_stream WHERE singleton = TRUE`).Scan(&epoch, &epochExpired); err != nil {
 		return false, err
+	}
+	if epochExpired {
+		// Спільний рядок блокуємо лише для зміни епохи; під lock умову перевіряємо повторно.
+		if err := tx.QueryRowContext(dbCtx, `SELECT epoch + CASE
+			WHEN last_received_at < clock_timestamp() - INTERVAL '7 days' THEN 1 ELSE 0 END
+			FROM telegram_update_stream WHERE singleton = TRUE FOR UPDATE`).Scan(&epoch); err != nil {
+			return false, err
+		}
 	}
 	result, err := tx.ExecContext(
 		dbCtx,
@@ -114,8 +130,10 @@ func (a *App) saveTelegramUpdate(ctx context.Context, update tgbotapi.Update, pa
 	}
 
 	if inserted > 0 {
+		// Годинної точності досить для тижневої межі; інакше кожен webhook чекав би один спільний рядок.
 		if _, err := tx.ExecContext(dbCtx, `UPDATE telegram_update_stream
-			SET epoch = $1, last_received_at = clock_timestamp() WHERE singleton = TRUE`, epoch); err != nil {
+			SET epoch = GREATEST(epoch, $1), last_received_at = clock_timestamp()
+			WHERE singleton = TRUE AND (epoch < $1 OR last_received_at < clock_timestamp() - INTERVAL '1 hour')`, epoch); err != nil {
 			return false, err
 		}
 	}

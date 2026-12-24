@@ -234,12 +234,14 @@ func (a *App) handleCron(w http.ResponseWriter, r *http.Request) {
 	slog.Info("valid cron trigger received, creating durable notification jobs")
 	ctx := r.Context()
 
-	createdJobs, err := a.createCronNotificationJobs(ctx)
+	createdJobs, err := a.createDueNotificationJobs(ctx)
 	if err != nil {
 		appmetrics.CronRunsTotal.WithLabelValues("create_jobs_error").Inc()
-		slog.Error("failed to create durable notification jobs", "error", err)
-		w.WriteHeader(http.StatusInternalServerError)
-		return
+		slog.Error("failed to create durable notification jobs", "created", createdJobs, "error", err)
+		if createdJobs == 0 {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
 	}
 
 	if createdJobs == 0 {
@@ -294,6 +296,14 @@ func (a *App) handleWebhook(w http.ResponseWriter, r *http.Request) {
 	if update.UpdateID == 0 {
 		appmetrics.WebhookUpdatesTotal.WithLabelValues("bad_request").Inc()
 		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+
+	if !telegramUpdateNeedsProcessing(update) {
+		// Бот не реагує на звичайні повідомлення, тому їхній текст не зберігаємо.
+		appmetrics.WebhookUpdatesTotal.WithLabelValues("ignored").Inc()
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("OK"))
 		return
 	}
 
