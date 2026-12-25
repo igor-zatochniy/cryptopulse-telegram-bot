@@ -25,7 +25,7 @@ func (f quoteTransport) RoundTrip(request *http.Request) (*http.Response, error)
 func newScreenTestApp(now time.Time) *App {
 	a := &App{priceCache: &PriceCache{store: make(map[string]PriceEntry)}, kyivLoc: time.UTC, priceAlertsEnabled: true}
 	for symbol, quote := range map[string][2]float64{
-		"BTCUSDT": {62274.4, 61149.2}, "ETHUSDT": {1720.15, 1730.88}, "SOLUSDT": {142.1, 142.1}, "BNBUSDT": {571.2, 0}, "USDTUAH": {45.74, 45.74},
+		"BTCUSDT": {62274.4, 61149.2}, "ETHUSDT": {1720.15, 1730.88}, "SOLUSDT": {142.1, 142.1}, "BNBUSDT": {571.2, 0}, uahRateSymbol: {45.74, 0},
 	} {
 		a.priceCache.StoreAt(symbol, quote[0], now)
 		if quote[1] > 0 {
@@ -83,14 +83,14 @@ func TestStalePricesAreMarkedAndLoseDailyChange(t *testing.T) {
 	fresh := plainSpaces(a.getFormattedPricesFromCacheAt("ua", now))
 	for _, want := range []string{
 		"🟢 BTC *$62 274* · 2 848 431 ₴ · ▲ 1.84%", "🔴 ETH *$1 720* · 78 680 ₴ · ▼ 0.62%",
-		"⚪️ SOL *$142.10* · 6 500 ₴ · 0.00%", "⚪️ BNB *$571.20* · 26 127 ₴", "⚪️ USDT *45.74 ₴* · 0.00%", "_Зміна за 24 години_",
+		"⚪️ SOL *$142.10* · 6 500 ₴ · 0.00%", "⚪️ BNB *$571.20* · 26 127 ₴", "💵 USD *45.74 ₴* · курс НБУ", "_Зміна за 24 години_",
 	} {
 		if !strings.Contains(fresh, want) {
 			t.Errorf("fresh prices have no %q:\n%s", want, fresh)
 		}
 	}
 	stale := plainSpaces(a.getFormattedPricesFromCacheAt("ua", now.Add(uahRateFreshnessLimit+time.Second)))
-	if !strings.Contains(stale, "⚠️ BTC *$62 274*\n") || strings.Contains(stale, "▲") || strings.Contains(stale, "Зміна за 24 години") {
+	if !strings.Contains(stale, "⚠️ BTC *$62 274*\n") || strings.Contains(stale, "▲") || strings.Contains(stale, "₴") || strings.Contains(stale, "Зміна за 24 години") {
 		t.Errorf("stale prices:\n%s", stale)
 	}
 	if got := a.startScreen("ua", now.Add(2*time.Minute)); !strings.Contains(got.text, "застаріла") {
@@ -122,7 +122,7 @@ func TestDayOpenRequiresMatchingValidQuote(t *testing.T) {
 	a.fetchAndCacheDayOpens(context.Background())
 	for _, coin := range trackedCoins {
 		change, ok := a.priceCache.DayChange(coin.Symbol, now)
-		if want := coin.Symbol == "BTCUSDT" || coin.Symbol == "USDTUAH"; ok != want {
+		if want := coin.Symbol == "BTCUSDT"; ok != want {
 			t.Errorf("%s change known = %v, want %v", coin.Symbol, ok, want)
 		}
 		if ok && math.Abs(change-10) > 1e-9 {
@@ -158,7 +158,7 @@ func TestTriggeredTextNamesTargetPriceAndHryvnia(t *testing.T) {
 		t.Errorf("rise:\n%s\nwant:\n%s", rise, want)
 	}
 	a.priceAlertsEnabled = false
-	a.priceCache.StoreAt("USDTUAH", 45.74, time.Now().Add(-time.Hour))
+	a.priceCache.StoreAt(uahRateSymbol, 45.74, time.Now().Add(-uahRateFreshnessLimit-time.Minute))
 	fall := plainSpaces(a.priceAlertTriggeredText(priceAlert{Symbol: "ETHUSDT", Lang: "ru", Percent: -7.5, Base: 2000, Target: 1850}, 1849, at))
 	if want := "*ETH −7.5%. Опустился до $1 850*\n\nЦена на 25.12 14:32 (Киев): *$1 849*\nКогда алерт ставили, было $2 000."; fall != want {
 		t.Errorf("fall:\n%s\nwant:\n%s", fall, want)

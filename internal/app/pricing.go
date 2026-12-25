@@ -21,13 +21,11 @@ import (
 
 const (
 	priceFreshnessLimit = time.Minute
-	// Початок 24-годинного вікна й курс гривні рухаються повільно, тому допускають довшу перерву в оновленнях.
+	// Початок 24-годинного вікна рухається повільно, тому допускає довшу перерву в оновленнях.
 	marketStatsInterval    = time.Minute
 	dayOpenFreshnessLimit  = 10 * time.Minute
-	uahRateFreshnessLimit  = 10 * time.Minute
 	historyRefreshInterval = 5 * time.Minute
 	historyFreshnessLimit  = 30 * time.Minute
-	uahRateSymbol          = "USDTUAH"
 )
 
 func (a *App) startPriceTicker(ctx context.Context) {
@@ -48,7 +46,7 @@ func (a *App) startPriceTicker(ctx context.Context) {
 	}
 }
 
-// Добова зміна та історія для графіків оновлюються окремо: їх затримка або помилка не впливає на ціни та перевірку алертів.
+// Добова зміна, історія для графіків і курс гривні оновлюються окремо: їх затримка або помилка не впливає на ціни та перевірку алертів.
 func (a *App) startMarketStatsTicker(ctx context.Context) {
 	ticker := time.NewTicker(marketStatsInterval)
 	defer ticker.Stop()
@@ -58,6 +56,7 @@ func (a *App) startMarketStatsTicker(ctx context.Context) {
 		if a.priceCardsEnabled {
 			a.fetchAndCacheHistory(ctx)
 		}
+		a.fetchAndCacheUAHRate(ctx)
 		select {
 		case <-ticker.C:
 		case <-ctx.Done():
@@ -145,7 +144,11 @@ func (a *App) fetchCloses(ctx context.Context, symbol, interval string, limit in
 }
 
 func (a *App) getBinanceJSON(ctx context.Context, endpoint string, target any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.binance.com/api/v3/"+endpoint, nil)
+	return a.getJSON(ctx, "https://api.binance.com/api/v3/"+endpoint, target)
+}
+
+func (a *App) getJSON(ctx context.Context, url string, target any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
 	}
@@ -155,10 +158,10 @@ func (a *App) getBinanceJSON(ctx context.Context, endpoint string, target any) e
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("binance returned status %d", resp.StatusCode)
+		return fmt.Errorf("%s returned status %d", req.URL.Host, resp.StatusCode)
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 102400)).Decode(target); err != nil {
-		return fmt.Errorf("decode binance response: %w", err)
+		return fmt.Errorf("decode %s response: %w", req.URL.Host, err)
 	}
 	return nil
 }
@@ -380,9 +383,13 @@ func (a *App) getFormattedPricesFromCacheAt(lang string, now time.Time) string {
 			hasChange = false
 		}
 		hasAnyChange = hasAnyChange || hasChange
-		results[idx] = a.formatPriceLine(lang, coin.Symbol, coin.Label, entry.Current, change, hasChange, stale, now)
+		results[idx] = a.formatPriceLine(lang, coin.Label, entry.Current, change, hasChange, stale, now)
 	}
 
+	if rate, ok := a.uahRate(now); ok {
+		results = append(results, fmt.Sprintf("💵 %s *%s* · %s",
+			uahRateLabel, apptelegram.FormatUAH(lang, rate), apptelegram.Text(lang, "nbu_rate")))
+	}
 	if hasData && !oldestUpdate.IsZero() {
 		results = append(
 			results,
@@ -405,7 +412,7 @@ func (a *App) getFormattedPricesFromCacheAt(lang string, now time.Time) string {
 }
 
 func (a *App) formatPriceLine(
-	lang, symbol, label string,
+	lang, label string,
 	price, change float64,
 	hasChange, stale bool,
 	now time.Time,
@@ -420,14 +427,6 @@ func (a *App) formatPriceLine(
 		emoji = "🔴"
 	}
 
-	if symbol == uahRateSymbol {
-		price := apptelegram.FormatUAH(lang, price)
-		if !hasChange {
-			return fmt.Sprintf("%s %s *%s*", emoji, label, price)
-		}
-		return fmt.Sprintf("%s %s *%s* · %s", emoji, label, price, apptelegram.FormatChange(change))
-	}
-
 	parts := []string{fmt.Sprintf("%s %s *%s*", emoji, label, apptelegram.FormatUSD(lang, price))}
 	if rate, ok := a.uahRate(now); ok {
 		parts = append(parts, apptelegram.FormatUAH(lang, price*rate))
@@ -436,15 +435,6 @@ func (a *App) formatPriceLine(
 		parts = append(parts, apptelegram.FormatChange(change))
 	}
 	return strings.Join(parts, " · ")
-}
-
-// uahRate повертає курс USDT до гривні, якщо він достатньо свіжий для перерахунку цін.
-func (a *App) uahRate(now time.Time) (float64, bool) {
-	entry, ok := a.priceCache.Load(uahRateSymbol)
-	if !ok || entry.UpdatedAt.IsZero() || priceAge(now, entry.UpdatedAt) > uahRateFreshnessLimit {
-		return 0, false
-	}
-	return entry.Current, true
 }
 
 func priceAge(now, updatedAt time.Time) time.Duration {

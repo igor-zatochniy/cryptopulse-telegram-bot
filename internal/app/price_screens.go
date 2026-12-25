@@ -130,7 +130,7 @@ func (a *App) alertLevelsScreen(lang, symbol, heading string, now time.Time) scr
 		current += " · " + apptelegram.FormatUAH(lang, entry.Current*rate)
 	}
 	lines := append([]string{heading, "", current}, a.priceTimeLines(lang, entry.UpdatedAt, now)...)
-	lines = append(lines, "", apptelegram.AlertText(lang, "menu_custom"))
+	lines = append(lines, "", fmt.Sprintf(apptelegram.AlertText(lang, "menu_custom"), coin))
 
 	ranges := make([]apptelegram.AlertRange, len(alertLevelPercents))
 	for i, percent := range alertLevelPercents {

@@ -212,7 +212,7 @@ func (a *App) listPriceAlerts(ctx context.Context, db databaseExecutor, chatID i
 	rows, err := db.QueryContext(ctx, `SELECT pa.id, pa.symbol, pa.change_percent, pa.base_price,
 		pa.target_price, pa.status, COALESCE(nj.status, '')
 		FROM price_alerts AS pa LEFT JOIN notification_jobs AS nj ON nj.price_alert_id = pa.id
-		WHERE pa.chat_id = $1 ORDER BY
+		WHERE pa.chat_id = $1 AND pa.status <> 'canceled' ORDER BY
 		(pa.status = 'active' OR nj.status IN ('pending', 'sending')) DESC NULLS LAST, pa.id DESC LIMIT 20`, chatID)
 	if err != nil {
 		return nil, err

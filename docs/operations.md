@@ -382,6 +382,21 @@ SELECT COUNT(*) FROM (
 Метрика `cryptopulse_binance_requests_total{status="day_open_error"}` рахує лише помилки добової зміни.
 Вони прибирають відсоток із повідомлень, але не впливають на ціни та алерти.
 
+## Курс Гривні
+
+Binance закрив пару USDT/UAH 28 вересня 2026 року, але API далі віддає її останню ціну, тому помилок у логах не було.
+Відтоді джерело курсу — офіційний API НБУ:
+
+```text
+https://bank.gov.ua/NBUStatService/v1/statdirectory/exchange?json&valcode=USD&date=YYYYMMDD
+```
+
+Дата обов'язкова: без неї НБУ вдень уже віддає курс наступного робочого дня. Бот перевіряє, що у відповіді саме USD і
+саме ця дата. Курс лежить у `market_prices` під символом `USDUAH`; старий рядок `USDTUAH` не використовується.
+
+Якщо НБУ недоступний, у логах є `failed to fetch NBU hryvnia rate`, зростає `cryptopulse_nbu_requests_total{status="error"}`,
+а запит повторюється щохвилини. Останній курс діє ще добу, потім ціни показуються лише в доларах. На алерти це не впливає.
+
 ## Картки З Ціною
 
 Міграція `014_add_price_cards.sql` additive: `telegram_replies.card`, `telegram_replies.photo_message` і
@@ -455,6 +470,7 @@ curl -H "Authorization: Bearer $METRICS_SECRET" \
 - `cryptopulse_telegram_send_errors_total`
 - `cryptopulse_telegram_replies_total`
 - `cryptopulse_binance_requests_total`
+- `cryptopulse_nbu_requests_total`
 - `cryptopulse_price_age_seconds`
 - `cryptopulse_db_pool_connections`
 - `cryptopulse_db_pool_wait_count`
@@ -468,6 +484,7 @@ curl -H "Authorization: Bearer $METRICS_SECRET" \
 - backlog у `telegram_updates` зі статусами `pending` або `processing`;
 - backlog у `telegram_replies` зі статусами `pending` або `sending`;
 - `binance_requests_total{status!="success"}`;
+- `nbu_requests_total{status="error"}` довше за кілька годин;
 - `price_age_seconds > 60`, що означає застарілі ринкові дані;
 - зростання `db_pool_wait_count` або тривале `in_use == max_open`, що означає нестачу connection budget;
 - DB errors у structured logs.

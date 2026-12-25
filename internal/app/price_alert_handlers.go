@@ -230,15 +230,22 @@ func (a *App) undoPriceAlertScreen(ctx context.Context, db databaseExecutor, cha
 	if !ok {
 		return screen{text: apptelegram.AlertText(lang, "not_found"), keyboard: apptelegram.AlertListKeyboard(lang)}, nil
 	}
-	key := "not_found"
+	undone := 0
 	for _, id := range ids {
 		canceled, err := a.cancelPriceAlert(ctx, db, chatID, id)
 		if err != nil {
 			return screen{}, err
 		}
 		if canceled {
-			key = "undone"
+			undone++
 		}
+	}
+	key := "not_found"
+	switch {
+	case undone > 1:
+		key = "undone_both"
+	case undone == 1:
+		key = "undone"
 	}
 	if !a.priceAlertsEnabled {
 		return screen{text: apptelegram.AlertText(lang, key), keyboard: apptelegram.AlertListKeyboard(lang)}, nil
