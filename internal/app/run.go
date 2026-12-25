@@ -65,6 +65,7 @@ func Run(ctx context.Context, cfg config.Config) error {
 		cronSecret:         cfg.CronSecret,
 		metricsSecret:      cfg.MetricsSecret,
 		priceAlertsEnabled: cfg.PriceAlertsEnabled,
+		priceCardsEnabled:  cfg.PriceCardsEnabled,
 	}
 
 	runCtx, stopRun := context.WithCancel(ctx)
@@ -82,7 +83,7 @@ func Run(ctx context.Context, cfg config.Config) error {
 		application.startPriceTicker(runCtx)
 	})
 	startTracked(&runtimeWG, func() {
-		application.startDayOpenTicker(runCtx)
+		application.startMarketStatsTicker(runCtx)
 	})
 	startTracked(&runtimeWG, func() {
 		application.startNotificationRetentionCleaner(runCtx)

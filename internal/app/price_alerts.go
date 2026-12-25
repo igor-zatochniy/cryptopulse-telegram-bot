@@ -393,7 +393,7 @@ func (a *App) triggerPriceAlertBatch(ctx context.Context, candidates []priceAler
 		return 0, err
 	}
 	var alertIDs, chatIDs []int64
-	var languages, texts []string
+	var languages, texts, cardData []string
 	var scheduledAt []time.Time
 	for rows.Next() {
 		var triggered priceAlertCrossing
@@ -407,6 +407,7 @@ func (a *App) triggerPriceAlertBatch(ctx context.Context, candidates []priceAler
 		chatIDs = append(chatIDs, alert.ChatID)
 		languages = append(languages, alert.Lang)
 		texts = append(texts, a.priceAlertTriggeredText(*alert, triggered.price, triggered.at))
+		cardData = append(cardData, a.triggeredCard(*alert, triggered.price, triggered.at).encode())
 		scheduledAt = append(scheduledAt, triggered.at)
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
@@ -417,12 +418,13 @@ func (a *App) triggerPriceAlertBatch(ctx context.Context, candidates []priceAler
 	}
 
 	if _, err := tx.ExecContext(ctx, `INSERT INTO notification_jobs
-		(chat_id, language_code, message_text, scheduled_at, next_attempt_at, kind, price_alert_id)
-		SELECT job.chat_id, job.language_code, job.message_text, job.scheduled_at, NOW(), 'price_alert', job.price_alert_id
-		FROM unnest($1::bigint[], $2::text[], $3::text[], $4::timestamptz[], $5::bigint[])
-			AS job(chat_id, language_code, message_text, scheduled_at, price_alert_id)
+		(chat_id, language_code, message_text, scheduled_at, next_attempt_at, kind, price_alert_id, card)
+		SELECT job.chat_id, job.language_code, job.message_text, job.scheduled_at, NOW(), 'price_alert', job.price_alert_id,
+			NULLIF(job.card, '')::jsonb
+		FROM unnest($1::bigint[], $2::text[], $3::text[], $4::timestamptz[], $5::bigint[], $6::text[])
+			AS job(chat_id, language_code, message_text, scheduled_at, price_alert_id, card)
 		ORDER BY job.price_alert_id`,
-		chatIDs, languages, texts, scheduledAt, alertIDs); err != nil {
+		chatIDs, languages, texts, scheduledAt, alertIDs, cardData); err != nil {
 		return 0, err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM price_alert_crossings WHERE alert_id = ANY($1::bigint[])`, alertIDs); err != nil {
@@ -536,9 +538,9 @@ func (a *App) triggerPriceAlert(ctx context.Context, candidate priceAlert, price
 	}
 	text := a.priceAlertTriggeredText(alert, price, fetchedAt)
 	if _, err := tx.ExecContext(ctx, `INSERT INTO notification_jobs
-		(chat_id, language_code, message_text, scheduled_at, next_attempt_at, kind, price_alert_id)
-		VALUES ($1, $2, $3, $4, NOW(), 'price_alert', $5)`,
-		alert.ChatID, alert.Lang, text, fetchedAt, alert.ID); err != nil {
+		(chat_id, language_code, message_text, scheduled_at, next_attempt_at, kind, price_alert_id, card)
+		VALUES ($1, $2, $3, $4, NOW(), 'price_alert', $5, NULLIF($6, '')::jsonb)`,
+		alert.ChatID, alert.Lang, text, fetchedAt, alert.ID, a.triggeredCard(alert, price, fetchedAt).encode()); err != nil {
 		return false, err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM price_alert_crossings WHERE alert_id = $1`, alert.ID); err != nil {

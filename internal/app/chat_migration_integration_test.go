@@ -187,6 +187,7 @@ func TestIntegrationReplyErrorMovesUpgradedGroup(t *testing.T) {
 	a := newIntegrationApp(t, db, bot)
 	refresh := orderedCallback(300, oldGroupID, "refresh_price")
 	refresh.CallbackQuery.Message.MessageID = 7
+	refresh.CallbackQuery.Message.Date = 1
 	processOrderedUpdateForTest(t, a, refresh)
 	processOrderedUpdateForTest(t, a, commandUpdateWithID(301, oldGroupID, "/subscribe"))
 

@@ -30,6 +30,14 @@ type PriceCache struct {
 	mu       sync.RWMutex
 	store    map[string]PriceEntry
 	dayOpens map[string]PriceEntry
+	history  map[string]PriceHistory
+}
+
+// PriceHistory — ціни закриття для графіків: за добу та за 30 днів, від старих до нових.
+type PriceHistory struct {
+	Day       []float64
+	Month     []float64
+	UpdatedAt time.Time
 }
 
 func (c *PriceCache) Load(symbol string) (PriceEntry, bool) {
@@ -75,8 +83,30 @@ func (c *PriceCache) DayChange(symbol string, now time.Time) (float64, bool) {
 	return (entry.Current - open.Current) / open.Current * 100, true
 }
 
+// StoreHistory зберігає ряди, які після цього не змінюються: їх читають без копіювання.
+func (c *PriceCache) StoreHistory(symbol string, history PriceHistory) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.history == nil {
+		c.history = make(map[string]PriceHistory)
+	}
+	c.history[symbol] = history
+}
+
+// History повертає порожню історію, якщо графік уже не відповідав би поточній ціні.
+func (c *PriceCache) History(symbol string, now time.Time) PriceHistory {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	history := c.history[symbol]
+	if priceAge(now, history.UpdatedAt) > historyFreshnessLimit {
+		return PriceHistory{}
+	}
+	return history
+}
+
 type NotificationJob struct {
 	Kind         string
+	Card         string
 	PriceAlertID int64
 	ID           int64
 	ChatID       int64
@@ -114,6 +144,8 @@ type App struct {
 	cronSecret         string
 	metricsSecret      string
 	priceAlertsEnabled bool
+	priceCardsEnabled  bool
+	cardImages         cardImages
 	producerMu         sync.Mutex
 	producerWG         sync.WaitGroup
 	shuttingDown       bool

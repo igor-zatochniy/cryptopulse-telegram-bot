@@ -28,6 +28,8 @@ func VerifySchema(ctx context.Context, db *sql.DB) error {
 		priceAlertJobsIndex           bool
 		priceAlertCrossingsTable      bool
 		priceAlertTargetIndex         bool
+		replyCardColumns              bool
+		notificationCardColumn        bool
 		telegramMutationVersionsTable bool
 		telegramUpdateStreamTable     bool
 		updateEpochColumn             bool
@@ -43,6 +45,10 @@ func VerifySchema(ctx context.Context, db *sql.DB) error {
 		to_regclass('public.notification_jobs_one_per_price_alert') IS NOT NULL,
 		to_regclass('public.price_alert_crossings') IS NOT NULL,
 		to_regclass('public.price_alerts_one_active_target') IS NOT NULL,
+		(SELECT COUNT(*) = 2 FROM information_schema.columns WHERE table_schema = 'public'
+			AND table_name = 'telegram_replies' AND column_name IN ('card', 'photo_message')),
+		EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public'
+			AND table_name = 'notification_jobs' AND column_name = 'card'),
 		to_regclass('public.telegram_mutation_versions') IS NOT NULL,
 		to_regclass('public.telegram_update_stream') IS NOT NULL,
 		EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public'
@@ -90,6 +96,8 @@ func VerifySchema(ctx context.Context, db *sql.DB) error {
 		&priceAlertJobsIndex,
 		&priceAlertCrossingsTable,
 		&priceAlertTargetIndex,
+		&replyCardColumns,
+		&notificationCardColumn,
 		&telegramMutationVersionsTable,
 		&telegramUpdateStreamTable,
 		&updateEpochColumn,
@@ -115,6 +123,8 @@ func VerifySchema(ctx context.Context, db *sql.DB) error {
 		{"table price_alerts", priceAlertsTable},
 		{"table price_alert_crossings", priceAlertCrossingsTable},
 		{"index price_alerts_one_active_target", priceAlertTargetIndex},
+		{"columns telegram_replies.card and photo_message", replyCardColumns},
+		{"column notification_jobs.card", notificationCardColumn},
 		{"table telegram_mutation_versions", telegramMutationVersionsTable},
 		{"table telegram_update_stream", telegramUpdateStreamTable},
 		{"column telegram_updates.stream_epoch", updateEpochColumn},

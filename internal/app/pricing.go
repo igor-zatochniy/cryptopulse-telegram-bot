@@ -22,9 +22,11 @@ import (
 const (
 	priceFreshnessLimit = time.Minute
 	// Початок 24-годинного вікна й курс гривні рухаються повільно, тому допускають довшу перерву в оновленнях.
-	dayOpenRefreshInterval = time.Minute
+	marketStatsInterval    = time.Minute
 	dayOpenFreshnessLimit  = 10 * time.Minute
 	uahRateFreshnessLimit  = 10 * time.Minute
+	historyRefreshInterval = 5 * time.Minute
+	historyFreshnessLimit  = 30 * time.Minute
 	uahRateSymbol          = "USDTUAH"
 )
 
@@ -46,13 +48,16 @@ func (a *App) startPriceTicker(ctx context.Context) {
 	}
 }
 
-// Добова зміна оновлюється окремо: її затримка або помилка не впливає на ціни та перевірку алертів.
-func (a *App) startDayOpenTicker(ctx context.Context) {
-	ticker := time.NewTicker(dayOpenRefreshInterval)
+// Добова зміна та історія для графіків оновлюються окремо: їх затримка або помилка не впливає на ціни та перевірку алертів.
+func (a *App) startMarketStatsTicker(ctx context.Context) {
+	ticker := time.NewTicker(marketStatsInterval)
 	defer ticker.Stop()
 
 	for {
 		a.fetchAndCacheDayOpens(ctx)
+		if a.priceCardsEnabled {
+			a.fetchAndCacheHistory(ctx)
+		}
 		select {
 		case <-ticker.C:
 		case <-ctx.Done():
@@ -81,26 +86,90 @@ func (a *App) fetchAndCacheDayOpens(ctx context.Context) {
 	wg.Wait()
 }
 
-func (a *App) fetchDayOpen(ctx context.Context, symbol string) (float64, error) {
-	url := fmt.Sprintf("https://api.binance.com/api/v3/ticker/24hr?symbol=%s&type=MINI", symbol)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+// fetchAndCacheHistory оновлює графіки раз на historyRefreshInterval, а після помилки пробує вже за хвилину.
+func (a *App) fetchAndCacheHistory(ctx context.Context) {
+	var wg sync.WaitGroup
+	for _, coin := range apptelegram.AlertCoins {
+		symbol := coin + "USDT"
+		if history := a.priceCache.History(symbol, time.Now().UTC()); len(history.Day) > 0 &&
+			time.Since(history.UpdatedAt) < historyRefreshInterval {
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			day, dayErr := a.fetchCloses(ctx, symbol, "15m", 96)
+			month, monthErr := a.fetchCloses(ctx, symbol, "8h", 90)
+			if err := errors.Join(dayErr, monthErr); err != nil {
+				if ctx.Err() == nil {
+					appmetrics.BinanceRequestsTotal.WithLabelValues(symbol, "history_error").Inc()
+					slog.Warn("failed to fetch price history", "symbol", symbol, "error", err)
+				}
+				return
+			}
+			a.priceCache.StoreHistory(symbol, PriceHistory{Day: day, Month: month, UpdatedAt: time.Now().UTC()})
+		}()
+	}
+	wg.Wait()
+}
+
+// fetchCloses повертає ціни закриття свічок Binance від старих до нових.
+func (a *App) fetchCloses(ctx context.Context, symbol, interval string, limit int) ([]float64, error) {
+	const closeIndex = 4
+	var candles [][]json.RawMessage
+	if err := a.getBinanceJSON(ctx, fmt.Sprintf("klines?symbol=%s&interval=%s&limit=%d", symbol, interval, limit), &candles); err != nil {
+		return nil, err
+	}
+	if len(candles) < limit/2 {
+		return nil, fmt.Errorf("binance returned %d of %d candles", len(candles), limit)
+	}
+	closes := make([]float64, len(candles))
+	for i, candle := range candles {
+		var raw string
+		if len(candle) <= closeIndex {
+			return nil, errors.New("binance candle has no close price")
+		}
+		if err := json.Unmarshal(candle[closeIndex], &raw); err != nil {
+			return nil, fmt.Errorf("decode candle close price: %w", err)
+		}
+		price, err := parseMarketPrice(raw)
+		if err != nil {
+			return nil, fmt.Errorf("parse candle close price: %w", err)
+		}
+		// Шести значущих цифр досить для графіка, а картка в черзі займає менше місця.
+		if closes[i], err = strconv.ParseFloat(strconv.FormatFloat(price, 'g', 6, 64), 64); err != nil {
+			return nil, err
+		}
+	}
+	return closes, nil
+}
+
+func (a *App) getBinanceJSON(ctx context.Context, endpoint string, target any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.binance.com/api/v3/"+endpoint, nil)
 	if err != nil {
-		return 0, err
+		return err
 	}
 	resp, err := a.httpClient.Do(req)
 	if err != nil {
-		return 0, err
+		return err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return 0, fmt.Errorf("binance returned status %d", resp.StatusCode)
+		return fmt.Errorf("binance returned status %d", resp.StatusCode)
 	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 102400)).Decode(target); err != nil {
+		return fmt.Errorf("decode binance response: %w", err)
+	}
+	return nil
+}
+
+func (a *App) fetchDayOpen(ctx context.Context, symbol string) (float64, error) {
 	var data struct {
 		Symbol    string `json:"symbol"`
 		OpenPrice string `json:"openPrice"`
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 102400)).Decode(&data); err != nil {
-		return 0, fmt.Errorf("decode 24h ticker: %w", err)
+	if err := a.getBinanceJSON(ctx, fmt.Sprintf("ticker/24hr?symbol=%s&type=MINI", symbol), &data); err != nil {
+		return 0, err
 	}
 	if data.Symbol != symbol {
 		return 0, fmt.Errorf("24h ticker symbol %q does not match request", data.Symbol)

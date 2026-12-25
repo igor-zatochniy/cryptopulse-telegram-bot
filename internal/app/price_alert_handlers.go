@@ -2,13 +2,17 @@ package app
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
+	"log/slog"
 	"math"
 	"strconv"
 	"strings"
 	"time"
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
+
+	appmetrics "github.com/igor-zatochniy/cryptopulse-telegram-bot/internal/metrics"
 	apptelegram "github.com/igor-zatochniy/cryptopulse-telegram-bot/internal/telegram"
 )
 
@@ -22,7 +26,7 @@ func (a *App) handlePriceAlertCommand(ctx context.Context, db databaseExecutor, 
 	if err != nil {
 		return err
 	}
-	a.sendSafeMessage(ctx, update.Message.Chat.ID, reply.text, reply.keyboard)
+	a.sendScreen(ctx, update.Message.Chat.ID, reply)
 	return nil
 }
 
@@ -60,11 +64,46 @@ func (a *App) handlePriceAlertCallback(ctx context.Context, db databaseExecutor,
 // replaceScreen показує відповідь на місці повідомлення з кнопкою. Недоступне для редагування повідомлення
 // Telegram передає з нульовою датою; тоді надсилаємо нове.
 func (a *App) replaceScreen(ctx context.Context, message *tgbotapi.Message, reply screen) {
-	if message.MessageID > 0 && message.Date > 0 {
-		a.editSafeMessage(ctx, message.Chat.ID, message.MessageID, reply.text, reply.keyboard)
+	photo := len(message.Photo) > 0
+	underPhoto := photo && reply.card == nil
+	if message.MessageID <= 0 || message.Date <= 0 || (underPhoto && (reply.ownMessage || !fitsCaption(reply.text))) {
+		a.sendScreen(ctx, message.Chat.ID, reply)
 		return
 	}
-	a.sendSafeMessage(ctx, message.Chat.ID, reply.text, reply.keyboard)
+	a.queueReply(ctx, TelegramReply{
+		Operation: telegramReplyEditMessage, ChatID: message.Chat.ID, MessageID: message.MessageID,
+		Text: reply.text, Card: reply.card.encode(), PhotoMessage: photo,
+	}, reply.keyboard)
+}
+
+func (a *App) sendScreen(ctx context.Context, chatID int64, reply screen) {
+	a.queueReply(ctx, TelegramReply{
+		Operation: telegramReplySendMessage, ChatID: chatID, Text: reply.text, Card: reply.card.encode(),
+	}, reply.keyboard)
+}
+
+func (a *App) queueReply(ctx context.Context, reply TelegramReply, keyboard *tgbotapi.InlineKeyboardMarkup) {
+	encodedMarkup, err := encodeTelegramReplyMarkup(keyboard)
+	reply.ReplyMarkup = encodedMarkup
+	if collector := telegramReplyCollectorFromContext(ctx); collector != nil {
+		if err != nil {
+			collector.setError(err)
+			return
+		}
+		collector.add(reply)
+		return
+	}
+	if err == nil {
+		_, err = a.sendTelegramReply(TelegramReplyJob{
+			Operation: reply.Operation, ChatID: reply.ChatID, MessageID: reply.MessageID, Text: reply.Text,
+			ReplyMarkup: sql.NullString{String: encodedMarkup, Valid: encodedMarkup != ""},
+			Card:        reply.Card, PhotoMessage: reply.PhotoMessage,
+		})
+	}
+	if err != nil {
+		appmetrics.TelegramSendErrorsTotal.WithLabelValues("interactive_message").Inc()
+		slog.Error("failed to send screen", "chat_id", reply.ChatID, "error", a.safeTelegramError(err))
+	}
 }
 
 func (a *App) priceAlertCallbackScreen(ctx context.Context, db databaseExecutor, updateID, chatID int64, lang, data string) (screen, error) {
@@ -201,7 +240,11 @@ func (a *App) undoPriceAlertScreen(ctx context.Context, db databaseExecutor, cha
 			key = "undone"
 		}
 	}
-	return screen{text: apptelegram.AlertText(lang, key), keyboard: apptelegram.AlertCanceledKeyboard(lang, coin)}, nil
+	if !a.priceAlertsEnabled {
+		return screen{text: apptelegram.AlertText(lang, key), keyboard: apptelegram.AlertListKeyboard(lang)}, nil
+	}
+	// Одразу показуємо рівні: картка «Стежу за…» після скасування вводила б в оману.
+	return a.alertLevelsScreen(lang, coin+"USDT", "*"+apptelegram.AlertText(lang, key)+"*", time.Now().UTC()), nil
 }
 
 func (a *App) priceAlertListScreen(ctx context.Context, db databaseExecutor, chatID int64, lang string) (screen, error) {
@@ -234,5 +277,5 @@ func (a *App) priceAlertListScreen(ctx context.Context, db databaseExecutor, cha
 	rows = append(rows, tgbotapi.NewInlineKeyboardRow(
 		tgbotapi.NewInlineKeyboardButtonData(apptelegram.AlertText(lang, "btn_pick"), apptelegram.AlertCoinPrefix+startCoin)))
 	keyboard := tgbotapi.NewInlineKeyboardMarkup(rows...)
-	return screen{text: strings.Join(lines, "\n"), keyboard: &keyboard}, nil
+	return screen{text: strings.Join(lines, "\n"), keyboard: &keyboard, ownMessage: true}, nil
 }

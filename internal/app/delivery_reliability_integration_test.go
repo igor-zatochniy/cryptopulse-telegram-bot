@@ -223,6 +223,7 @@ func TestIntegrationRejectedEditDoesNotDelayNextReply(t *testing.T) {
 
 	refresh := orderedCallback(1301, 1300, "refresh_price")
 	refresh.CallbackQuery.Message.MessageID = 55
+	refresh.CallbackQuery.Message.Date = 1
 	processOrderedUpdateForTest(t, a, refresh)
 	processOrderedUpdateForTest(t, a, commandUpdateWithID(1302, 1300, "/price"))
 	deliverAllRepliesForTest(t, a)

@@ -41,6 +41,7 @@ var messages = map[string]map[string]string{
 		"btn_upd":         "🔄 Оновити",
 		"db_err":          "❌ Виникла технічна помилка при збереженні даних. Спробуй трохи пізніше.",
 		"no_data":         "немає даних",
+		"city":            "Київ",
 	},
 	"en": {
 		"start_now":       "%s is at %s now",
@@ -67,6 +68,7 @@ var messages = map[string]map[string]string{
 		"btn_upd":         "🔄 Update",
 		"db_err":          "❌ A technical error occurred while saving data. Please try again later.",
 		"no_data":         "no data available",
+		"city":            "Kyiv",
 	},
 	"ru": {
 		"start_now":       "%s сейчас %s",
@@ -93,6 +95,7 @@ var messages = map[string]map[string]string{
 		"btn_upd":         "🔄 Обновить",
 		"db_err":          "❌ Произошла техническая ошибка при сохранении данных. Попробуй чуть позже.",
 		"no_data":         "нет данных",
+		"city":            "Киев",
 	},
 }
 

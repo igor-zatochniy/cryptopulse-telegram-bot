@@ -382,6 +382,30 @@ SELECT COUNT(*) FROM (
 Метрика `cryptopulse_binance_requests_total{status="day_open_error"}` рахує лише помилки добової зміни.
 Вони прибирають відсоток із повідомлень, але не впливають на ціни та алерти.
 
+## Картки З Ціною
+
+Міграція `014_add_price_cards.sql` additive: `telegram_replies.card`, `telegram_replies.photo_message` і
+`notification_jobs.card`. `message_text` завжди містить повний текст, тому старий binary під час rolling deploy
+або після rollback надсилає ті самі екрани без картинок. Він не вміє змінювати підпис під фото, тому натискання
+на кнопки вже надісланих карток не дасть видимої відповіді, доки працює старий код; команда `/start` допоможе.
+
+Картка малюється в пам'яті перед надсиланням: приблизно 30–65 мс повного ядра CPU і до 30 МБ тимчасової пам'яті,
+завжди по одній. На instance із часткою ядра час росте пропорційно, тому під час сплеску алертів стежте за backlog
+у `notification_jobs`.
+
+Історія для графіків надходить із Binance `klines` кожні 5 хвилин. Поки її немає (зазвичай кілька секунд після
+запуску) або вона старша за 30 хвилин, екрани надходять текстом.
+
+Перевірка після deploy: `/start` надсилає картку, кнопка «Інша монета» змінює її на місці, «Усі алерти» відкриває список
+окремим повідомленням. У логах немає `price card is replaced with text`.
+
+Щоб швидко вимкнути картки, задайте `PRICE_CARDS_ENABLED=false` і виконайте redeploy: ціни, алерти й кнопки працюють далі.
+
+- `cryptopulse_telegram_send_errors_total{type="card_fallback"}` — картку замінено текстом;
+- `cryptopulse_binance_requests_total{status="history_error"}` — не вдалося оновити графік.
+
+Шрифти Unbounded і Manrope поширюються за SIL Open Font License 1.1; тексти ліцензій лежать у `internal/cards/fonts`.
+
 ## Оновлення Durable Crossings І Версій Команд
 
 Міграції 011 і 012 additive та застосовуються до початку serving. Перед deploy перевірте backup і upgrade

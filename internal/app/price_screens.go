@@ -21,6 +21,10 @@ var alertLevelPercents = []float64{5, 10, 20}
 type screen struct {
 	text     string
 	keyboard *tgbotapi.InlineKeyboardMarkup
+	// card замінює текст малюнком; text лишається запасним варіантом.
+	card *messageCard
+	// ownMessage — довгий екран, який не показуємо під чужою карткою, а надсилаємо окремо.
+	ownMessage bool
 }
 
 // alertRange рахує рівні від поточної ціни й округлює їх так, як вони виглядатимуть на кнопках.
@@ -77,17 +81,26 @@ func (a *App) startScreen(lang string, now time.Time) screen {
 		}
 		lines = append(lines, line)
 	}
-	lines = append(lines, a.priceTimeLines(lang, oldest, now)...)
-
-	keyboard := apptelegram.RefreshKeyboard(lang)
-	if a.priceAlertsEnabled {
-		lines = append(lines, "",
-			"*"+fmt.Sprintf(apptelegram.Text(lang, "start_ask"), startCoin, "5%")+"*",
-			apptelegram.Text(lang, "start_poll"))
-		keyboard = apptelegram.StartAlertKeyboard(lang, startCoin, alertRange(entry.Current, startAlertPercent))
+	updated := a.priceTimeLines(lang, oldest, now)
+	lines = append(lines, updated...)
+	more := []string{"", apptelegram.Text(lang, "start_more")}
+	if !a.priceAlertsEnabled {
+		return screen{text: strings.Join(append(lines, more...), "\n"), keyboard: apptelegram.RefreshKeyboard(lang)}
 	}
-	lines = append(lines, "", apptelegram.Text(lang, "start_more"))
-	return screen{text: strings.Join(lines, "\n"), keyboard: keyboard}
+
+	offer := []string{
+		"*" + fmt.Sprintf(apptelegram.Text(lang, "start_ask"), startCoin, "5%") + "*",
+		apptelegram.Text(lang, "start_poll"),
+	}
+	lines = append(append(append(lines, ""), offer...), more...)
+	levels := alertRange(entry.Current, startAlertPercent)
+	// Ціни вже намальовані на картці, тому підпис починається з пропозиції.
+	caption := append(append(append(offer, ""), updated...), more...)
+	return screen{
+		text:     strings.Join(lines, "\n"),
+		keyboard: apptelegram.StartAlertKeyboard(lang, startCoin, levels),
+		card:     a.startCard(lang, levels, strings.Join(caption, "\n"), now),
+	}
 }
 
 // priceTimeLines показує час даних і попереджає, якщо вони застаріли.
@@ -123,7 +136,11 @@ func (a *App) alertLevelsScreen(lang, symbol, heading string, now time.Time) scr
 	for i, percent := range alertLevelPercents {
 		ranges[i] = alertRange(entry.Current, percent)
 	}
-	return screen{text: strings.Join(lines, "\n"), keyboard: apptelegram.AlertLevelsKeyboard(lang, coin, ranges)}
+	return screen{
+		text:     strings.Join(lines, "\n"),
+		keyboard: apptelegram.AlertLevelsKeyboard(lang, coin, ranges),
+		card:     a.levelsCard(lang, symbol, entry.Current, ranges, now),
+	}
 }
 
 // alertCreatedScreen підтверджує створення. pair — рівень з іншого боку ціни, який ще можна додати; 0, якщо його немає.
@@ -146,7 +163,9 @@ func (a *App) alertCreatedScreen(lang, symbol string, alerts []priceAlert, pair 
 	default:
 		lines = append(lines, fmt.Sprintf(apptelegram.AlertText(lang, "watch_down"), coin, apptelegram.FormatUSD(lang, created.Target)))
 	}
+	var card *messageCard
 	if entry, ok := a.priceCache.Load(symbol); ok {
+		card = a.watchingCard(lang, symbol, entry.Current, alerts, time.Now().UTC())
 		lines = append(lines, fmt.Sprintf(apptelegram.AlertText(lang, "watch_now"), apptelegram.FormatUSD(lang, entry.Current)))
 		// Рівень, який ціна вже пройшла, не пропонуємо.
 		if pair > 0 && (pair > entry.Current) != (pair > created.Target) {
@@ -166,5 +185,6 @@ func (a *App) alertCreatedScreen(lang, symbol string, alerts []priceAlert, pair 
 	return screen{
 		text:     strings.Join(lines, "\n"),
 		keyboard: apptelegram.AlertCreatedKeyboard(lang, coin, ids, created.Target, pair),
+		card:     card,
 	}
 }

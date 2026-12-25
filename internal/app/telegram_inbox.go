@@ -463,9 +463,11 @@ func (a *App) completeTelegramUpdateTx(
 				message_id,
 				message_text,
 				reply_markup,
+				card,
+				photo_message,
 				status,
 				next_attempt_at
-			) VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, '')::jsonb, 'pending', NOW())
+			) VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, '')::jsonb, NULLIF($8, '')::jsonb, $9, 'pending', NOW())
 			ON CONFLICT (source_update_id, sequence_no) DO NOTHING`,
 			job.UpdateID,
 			sequenceNo,
@@ -474,6 +476,8 @@ func (a *App) completeTelegramUpdateTx(
 			reply.MessageID,
 			reply.Text,
 			reply.ReplyMarkup,
+			reply.Card,
+			reply.PhotoMessage,
 		); err != nil {
 			appmetrics.DBOperationsTotal.WithLabelValues("complete_telegram_update", "error").Inc()
 			return err
