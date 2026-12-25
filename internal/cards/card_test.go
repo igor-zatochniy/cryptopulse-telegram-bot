@@ -25,7 +25,7 @@ func wave(price, swing, trend float64) []float64 {
 func sampleCards() map[string]Card {
 	change := 1.84
 	ranges := []telegram.AlertRange{{Percent: 5, Up: 65388, Down: 59160}, {Percent: 10, Up: 68501, Down: 56047}, {Percent: 20, Up: 74729, Down: 49819}}
-	quotes := []Quote{{Coin: "ETH", Price: 1774, Change: &change}, {Coin: "SOL", Price: 75.37}, {Coin: "USDT", Price: 45.74, InUAH: true}}
+	quotes := []Quote{{Coin: "ETH", Price: 1774, Change: &change}, {Coin: "SOL", Price: 75.37}, {Coin: "USD", Price: 45.74, InUAH: true}}
 	base := Card{Coin: "BTC", Price: 62274, UAHRate: 45.74, History: wave(62274, 1, -2), Bot: "@btc_eth_usdt_bot", Time: "20:17, Київ"}
 	with := func(kind Kind, change func(*Card)) Card {
 		card := base

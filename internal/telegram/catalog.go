@@ -42,6 +42,7 @@ var messages = map[string]map[string]string{
 		"db_err":          "❌ Виникла технічна помилка при збереженні даних. Спробуй трохи пізніше.",
 		"no_data":         "немає даних",
 		"city":            "Київ",
+		"nbu_rate":        "курс НБУ",
 	},
 	"en": {
 		"start_now":       "%s is at %s now",
@@ -69,6 +70,7 @@ var messages = map[string]map[string]string{
 		"db_err":          "❌ A technical error occurred while saving data. Please try again later.",
 		"no_data":         "no data available",
 		"city":            "Kyiv",
+		"nbu_rate":        "NBU rate",
 	},
 	"ru": {
 		"start_now":       "%s сейчас %s",
@@ -96,6 +98,7 @@ var messages = map[string]map[string]string{
 		"db_err":          "❌ Произошла техническая ошибка при сохранении данных. Попробуй чуть позже.",
 		"no_data":         "нет данных",
 		"city":            "Киев",
+		"nbu_rate":        "курс НБУ",
 	},
 }
 

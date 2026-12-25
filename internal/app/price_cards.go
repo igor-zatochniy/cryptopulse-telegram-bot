@@ -81,11 +81,14 @@ func (a *App) startCard(lang string, levels apptelegram.AlertRange, caption stri
 		if coin.Symbol == symbol || !ok {
 			continue
 		}
-		quote := cards.Quote{Coin: coin.Label, Price: other.Current, InUAH: coin.Symbol == uahRateSymbol}
+		quote := cards.Quote{Coin: coin.Label, Price: other.Current}
 		if change, ok := a.priceCache.DayChange(coin.Symbol, now); ok {
 			quote.Change = &change
 		}
 		card.Quotes = append(card.Quotes, quote)
+	}
+	if card.UAHRate > 0 {
+		card.Quotes = append(card.Quotes, cards.Quote{Coin: uahRateLabel, Price: card.UAHRate, InUAH: true})
 	}
 	return a.newCard(card, caption)
 }

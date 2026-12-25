@@ -31,7 +31,8 @@ type Quote struct {
 	Coin   string   `json:"coin"`
 	Price  float64  `json:"price"`
 	Change *float64 `json:"change,omitempty"`
-	InUAH  bool     `json:"in_uah,omitempty"`
+	// InUAH — офіційний курс валюти в гривнях: замість зміни за добу під ним стоїть джерело.
+	InUAH bool `json:"in_uah,omitempty"`
 }
 
 // Card містить усе потрібне для малювання, тому картку можна зберегти в черзі й намалювати під час відправлення.
@@ -41,7 +42,7 @@ type Card struct {
 	Coin    string    `json:"coin"`
 	Price   float64   `json:"price"`
 	History []float64 `json:"history"`
-	// UAHRate — курс USDT до гривні; 0, якщо свіжого курсу немає.
+	// UAHRate — курс долара до гривні; 0, якщо свіжого курсу немає.
 	UAHRate float64 `json:"uah_rate,omitempty"`
 	// Change — зміна за добу у відсотках.
 	Change *float64 `json:"change,omitempty"`
@@ -77,9 +78,9 @@ const (
 )
 
 var labels = map[string]map[string]string{
-	"ua": {"now": "%s зараз", "day": "%s за добу", "watching": "Стежу за %s", "level": "твій рівень %s", "per": "%s за 1 %s", "month": "30 днів", "current": "зараз"},
-	"en": {"now": "%s now", "day": "%s in 24 h", "watching": "Watching %s", "level": "your level %s", "per": "%s per 1 %s", "month": "30 days", "current": "now"},
-	"ru": {"now": "%s сейчас", "day": "%s за сутки", "watching": "Слежу за %s", "level": "твой уровень %s", "per": "%s за 1 %s", "month": "30 дней", "current": "сейчас"},
+	"ua": {"now": "%s зараз", "day": "%s за добу", "watching": "Стежу за %s", "level": "твій рівень %s", "per": "%s за 1 %s", "month": "30 днів", "current": "зараз", "nbu": "курс НБУ"},
+	"en": {"now": "%s now", "day": "%s in 24 h", "watching": "Watching %s", "level": "your level %s", "per": "%s per 1 %s", "month": "30 days", "current": "now", "nbu": "NBU rate"},
+	"ru": {"now": "%s сейчас", "day": "%s за сутки", "watching": "Слежу за %s", "level": "твой уровень %s", "per": "%s за 1 %s", "month": "30 дней", "current": "сейчас", "nbu": "курс НБУ"},
 }
 
 func label(lang, key string) string {
@@ -406,7 +407,9 @@ func (p *painter) quotes(top float64) {
 			price = telegram.FormatUAH(p.card.Lang, quote.Price)
 		}
 		width := max(p.width(p.body(12), quote.Coin), p.width(p.body(14), price))
-		if quote.Change != nil {
+		if quote.InUAH {
+			width = max(width, p.width(p.body(12), label(p.card.Lang, "nbu")))
+		} else if quote.Change != nil {
 			width = max(width, p.change(p.body(12), 0, 0, 16, *quote.Change, "%s", false))
 		}
 		columns = append(columns, column{quote, price, width})
@@ -423,7 +426,9 @@ func (p *painter) quotes(top float64) {
 	for _, column := range columns {
 		p.text(p.body(12), x, top+10, 16, muted, column.quote.Coin)
 		p.text(p.body(14), x, top+27, 19, white, column.price)
-		if column.quote.Change != nil {
+		if column.quote.InUAH {
+			p.text(p.body(12), x, top+47, 16, muted, label(p.card.Lang, "nbu"))
+		} else if column.quote.Change != nil {
 			p.change(p.body(12), x, top+47, 16, *column.quote.Change, "%s", true)
 		}
 		x += column.width + gap

@@ -52,7 +52,7 @@ func newOneTapApp(t *testing.T) (*App, *sql.DB) {
 	a := newIntegrationApp(t, db, newFakeTelegramBot(t, nil))
 	a.priceAlertsEnabled = true
 	setPriceForTest(t, a, "BTCUSDT", 62274)
-	setPriceForTest(t, a, "USDTUAH", 45.74)
+	setPriceForTest(t, a, uahRateSymbol, 45.74)
 	return a, db
 }
 
@@ -115,8 +115,19 @@ func TestIntegrationButtonCreatesAlertAtShownPriceInPlace(t *testing.T) {
 	assertSQLCount(t, db, 2, `SELECT COUNT(*) FROM price_alerts WHERE status = 'active'`)
 	tapButtonForTest(t, a, 14, 701, "alerts_undo_BTC_1_2")
 	assertSQLCount(t, db, 0, `SELECT COUNT(*) FROM price_alerts WHERE status = 'active'`)
-	if undone := onlyReplyForTest(t, db, 14); undone.operation != "edit_message" || !strings.Contains(undone.text, "Скасовано") {
+	if undone := onlyReplyForTest(t, db, 14); undone.operation != "edit_message" || !strings.Contains(undone.text, "За цими рівнями більше не стежу") {
 		t.Errorf("undo reply: %+v", undone)
+	}
+
+	// Скасовані алерти не засмічують список, а один скасований рівень називається в однині.
+	tapButtonForTest(t, a, 15, 701, "alerts_set_BTC_65388_59160")
+	tapButtonForTest(t, a, 16, 701, "alerts_undo_BTC_3")
+	if undone := onlyReplyForTest(t, db, 16); !strings.Contains(undone.text, "За цим рівнем більше не стежу") {
+		t.Errorf("single undo reply: %+v", undone)
+	}
+	tapButtonForTest(t, a, 17, 701, "alerts_list")
+	if list := onlyReplyForTest(t, db, 17); !strings.Contains(list.text, "Алертів немає") || strings.Contains(list.text, "BTC") {
+		t.Errorf("list with canceled alerts: %+v", list)
 	}
 }
 
@@ -186,7 +197,7 @@ func TestIntegrationEveryAlertScreenReplacesPreviousOne(t *testing.T) {
 		// Кнопки повідомлень, надісланих попередньою версією.
 		{"alerts_menu", "За яким рівнем стежити?", "alerts_set_BTC_74729_49819"},
 		{"alerts_add_BTC_+10", "Готово", "alerts_undo_BTC_1"},
-		{"alerts_del_1", "Алерт скасовано", "alerts_coin_BTC"},
+		{"alerts_del_1", "Алерт скасовано.\n\nАлертів немає", "alerts_coin_BTC"},
 		{"alerts_set_DOGE_2_1", "Формат", "alerts_coin_BTC"},
 		{"alerts_unknown", "Формат", "alerts_coin_BTC"},
 	} {

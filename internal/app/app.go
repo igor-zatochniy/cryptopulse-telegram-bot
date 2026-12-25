@@ -166,7 +166,6 @@ var trackedCoins = []struct {
 	{"ETHUSDT", "ETH"},
 	{"SOLUSDT", "SOL"},
 	{"BNBUSDT", "BNB"},
-	{"USDTUAH", "USDT"},
 }
 
 var errJobOwnershipLost = errors.New("job ownership lost")

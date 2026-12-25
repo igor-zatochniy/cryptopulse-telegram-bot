@@ -64,6 +64,13 @@ var (
 		},
 		[]string{"symbol", "status"},
 	)
+	NBURequestsTotal = promauto.NewCounterVec(
+		prometheus.CounterOpts{
+			Name: "cryptopulse_nbu_requests_total",
+			Help: "Total number of National Bank of Ukraine rate requests by result status.",
+		},
+		[]string{"status"},
+	)
 	PriceAgeSeconds = promauto.NewGaugeVec(
 		prometheus.GaugeOpts{
 			Name: "cryptopulse_price_age_seconds",
