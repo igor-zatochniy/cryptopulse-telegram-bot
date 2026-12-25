@@ -20,6 +20,8 @@ const (
 	AlertBothPrefix   = "alerts_both_"
 	AlertUndoPrefix   = "alerts_undo_"
 	AlertDeletePrefix = "alerts_del_"
+	// AlertRestorePrefix повертає алерт, щойно прибраний кнопкою AlertDeletePrefix.
+	AlertRestorePrefix = "alerts_back_"
 
 	// Ці кнопки є лише в повідомленнях, надісланих попередніми версіями бота.
 	AlertMenuCallback     = "alerts_menu"
@@ -38,7 +40,7 @@ var alertMessages = map[string]map[string]string{
 		"btn_both": "Про обидва", "btn_other": "Інша монета", "btn_also": "Напиши й про %s",
 		"btn_next": "Далі %s", "btn_pullback": "Відкат %s", "btn_rebound": "Відскок %s",
 		"btn_cancel": "Скасувати", "btn_cancel_both": "Скасувати обидва", "btn_pick": "Обрати рівень",
-		"list": "Усі алерти", "back": "Назад", "cancel": "Скасувати #%d",
+		"list": "Усі алерти", "back": "Назад", "btn_new": "Новий алерт", "btn_restore": "Повернути", "btn_prices": "Курс зараз",
 
 		"done":       "Готово. Графіки можна закрити",
 		"watch_up":   "Напишу, коли %s дійде до *%s*.",
@@ -59,9 +61,11 @@ var alertMessages = map[string]map[string]string{
 		"limit":       "Ліміт: 10 активних алертів або повідомлень, що очікують доставки. Скасуй зайві у списку.",
 		"duplicate":   "Такий алерт уже працює.",
 		"disabled":    "Нові алерти зараз вимкнено. Раніше створені повідомлення можуть ще доставлятися; їх можна скасувати у списку.",
-		"empty":       "Алертів немає.", "canceled": "Алерт скасовано.", "not_found": "Такого активного алерта в цьому чаті немає. Уже надіслане повідомлення не відкликається.",
+		"empty":       "Поки що жодного алерта", "canceled": "Алерт скасовано.", "not_found": "Такого активного алерта в цьому чаті немає. Уже надіслане повідомлення не відкликається.",
 		"independent": "Цінові алерти незалежні від регулярної розсилки. Перегляд і скасування: /alerts.",
-		"active":      "активний", "triggered": "спрацював", "pending": "очікує доставки", "sending": "доставляється", "sent": "доставлено", "failed": "не доставлено", "canceled_state": "скасовано",
+		"mine":        "Мої алерти", "mine_nearest": "Найближче до рівня %s", "mine_only": "До рівня %s ще %s",
+		"mine_count": "%s з %s алертів", "mine_left": "ще %s", "mine_gone": "прибрано", "mine_fired": "спрацював, надсилаю",
+		"mine_removed": "%s прибрано. Можна повернути", "mine_restored": "%s повернуто. Стежу далі",
 	},
 	"en": {
 		"menu":        "Which level should I watch?",
@@ -72,7 +76,7 @@ var alertMessages = map[string]map[string]string{
 		"btn_both": "Tell me about both", "btn_other": "Another coin", "btn_also": "Also tell me at %s",
 		"btn_next": "Next %s", "btn_pullback": "Pullback %s", "btn_rebound": "Rebound %s",
 		"btn_cancel": "Cancel", "btn_cancel_both": "Cancel both", "btn_pick": "Pick a level",
-		"list": "All alerts", "back": "Back", "cancel": "Cancel #%d",
+		"list": "All alerts", "back": "Back", "btn_new": "New alert", "btn_restore": "Put back", "btn_prices": "Prices now",
 
 		"done":       "Done. You can close the charts",
 		"watch_up":   "I'll message you when %s reaches *%s*.",
@@ -93,9 +97,11 @@ var alertMessages = map[string]map[string]string{
 		"limit":       "Limit: 10 active alerts or queued deliveries. Cancel the ones you don't need in the list.",
 		"duplicate":   "This alert is already on.",
 		"disabled":    "New alerts are turned off right now. Previously queued messages may still be delivered; you can cancel them in the list.",
-		"empty":       "No alerts.", "canceled": "Alert canceled.", "not_found": "There is no such active alert in this chat. Messages already sent cannot be recalled.",
+		"empty":       "No alerts yet", "canceled": "Alert canceled.", "not_found": "There is no such active alert in this chat. Messages already sent cannot be recalled.",
 		"independent": "Price alerts are independent of regular updates. View and cancel them with /alerts.",
-		"active":      "active", "triggered": "triggered", "pending": "awaiting delivery", "sending": "sending", "sent": "delivered", "failed": "delivery failed", "canceled_state": "canceled",
+		"mine":        "My alerts", "mine_nearest": "%s is closest to its level", "mine_only": "%s is %s away from its level",
+		"mine_count": "%s of %s alerts", "mine_left": "%s left", "mine_gone": "removed", "mine_fired": "fired, on its way",
+		"mine_removed": "%s removed. You can put it back", "mine_restored": "%s is back. I keep watching",
 	},
 	"ru": {
 		"menu":        "За каким уровнем следить?",
@@ -106,7 +112,7 @@ var alertMessages = map[string]map[string]string{
 		"btn_both": "Про оба", "btn_other": "Другая монета", "btn_also": "Напиши и про %s",
 		"btn_next": "Дальше %s", "btn_pullback": "Откат %s", "btn_rebound": "Отскок %s",
 		"btn_cancel": "Отменить", "btn_cancel_both": "Отменить оба", "btn_pick": "Выбрать уровень",
-		"list": "Все алерты", "back": "Назад", "cancel": "Отменить #%d",
+		"list": "Все алерты", "back": "Назад", "btn_new": "Новый алерт", "btn_restore": "Вернуть", "btn_prices": "Курс сейчас",
 
 		"done":       "Готово. Графики можно закрыть",
 		"watch_up":   "Напишу, когда %s дойдёт до *%s*.",
@@ -127,9 +133,11 @@ var alertMessages = map[string]map[string]string{
 		"limit":       "Лимит: 10 активных алертов или сообщений в очереди. Отмени лишние в списке.",
 		"duplicate":   "Такой алерт уже работает.",
 		"disabled":    "Новые алерты сейчас выключены. Сообщения из очереди могут ещё доставляться; их можно отменить в списке.",
-		"empty":       "Алертов нет.", "canceled": "Алерт отменён.", "not_found": "Такого активного алерта в этом чате нет. Уже отправленное сообщение не отзывается.",
+		"empty":       "Пока ни одного алерта", "canceled": "Алерт отменён.", "not_found": "Такого активного алерта в этом чате нет. Уже отправленное сообщение не отзывается.",
 		"independent": "Ценовые алерты независимы от регулярной рассылки. Просмотр и отмена: /alerts.",
-		"active":      "активный", "triggered": "сработал", "pending": "ожидает доставки", "sending": "доставляется", "sent": "доставлено", "failed": "не доставлено", "canceled_state": "отменён",
+		"mine":        "Мои алерты", "mine_nearest": "Ближе всего к уровню %s", "mine_only": "До уровня %s ещё %s",
+		"mine_count": "%s из %s алертов", "mine_left": "ещё %s", "mine_gone": "убран", "mine_fired": "сработал, отправляю",
+		"mine_removed": "%s убран. Можно вернуть", "mine_restored": "%s снова в списке. Слежу дальше",
 	},
 }
 
@@ -207,6 +215,11 @@ func ParseAlertUndo(data string) (coin string, ids []int64, ok bool) {
 func alertButton(lang, key string, rising bool, price float64, data string) tgbotapi.InlineKeyboardButton {
 	label := alertArrow(rising) + " " + fmt.Sprintf(AlertText(lang, key), FormatUSD(lang, price))
 	return tgbotapi.NewInlineKeyboardButtonData(label, data)
+}
+
+// AlertLevelName — рівень зі стрілкою напрямку, наприклад ▲ $68 683.
+func AlertLevelName(lang string, rising bool, price float64) string {
+	return alertArrow(rising) + thousandsSpace + FormatUSD(lang, price)
 }
 
 func alertListButton(lang string) tgbotapi.InlineKeyboardButton {
@@ -292,6 +305,47 @@ func AlertTriggeredKeyboard(lang, coin string, rising bool, levels AlertRange) *
 		)
 	}
 	keyboard := tgbotapi.NewInlineKeyboardMarkup(row)
+	return &keyboard
+}
+
+// MyAlert — кнопка алерта на екрані «Мої алерти».
+type MyAlert struct {
+	ID      int64
+	Name    string
+	Removed bool
+}
+
+// MyAlertsKeyboard прибирає або повертає алерти на місці. canCreate = false ховає дії, що ставлять алерт.
+func MyAlertsKeyboard(lang string, alerts []MyAlert, canCreate bool) *tgbotapi.InlineKeyboardMarkup {
+	var rows [][]tgbotapi.InlineKeyboardButton
+	if canCreate {
+		rows = append(rows, tgbotapi.NewInlineKeyboardRow(
+			tgbotapi.NewInlineKeyboardButtonData(AlertText(lang, "btn_new"), AlertCoinPrefix+AlertCoins[0])))
+	}
+	// Назви з ціною довші, тому в рядку їх менше.
+	perRow := 3
+	var buttons []tgbotapi.InlineKeyboardButton
+	for _, alert := range alerts {
+		if strings.Contains(alert.Name, " ") {
+			perRow = 2
+		}
+		id := strconv.FormatInt(alert.ID, 10)
+		if !alert.Removed {
+			buttons = append(buttons, tgbotapi.NewInlineKeyboardButtonData("✕ "+alert.Name, AlertDeletePrefix+id))
+		} else if canCreate {
+			buttons = append(buttons, tgbotapi.NewInlineKeyboardButtonData(AlertText(lang, "btn_restore"), AlertRestorePrefix+id))
+		}
+	}
+	for len(buttons) > 0 {
+		size := min(perRow, len(buttons))
+		rows = append(rows, buttons[:size:size])
+		buttons = buttons[size:]
+	}
+	rows = append(rows, tgbotapi.NewInlineKeyboardRow(
+		tgbotapi.NewInlineKeyboardButtonData(AlertText(lang, "btn_prices"), AlertHomeCallback),
+		tgbotapi.NewInlineKeyboardButtonData(Text(lang, "btn_upd"), AlertListCallback),
+	))
+	keyboard := tgbotapi.NewInlineKeyboardMarkup(rows...)
 	return &keyboard
 }
 

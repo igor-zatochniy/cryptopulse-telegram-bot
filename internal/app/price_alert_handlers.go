@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
-	"strconv"
 	"strings"
 	"time"
 
@@ -31,18 +30,15 @@ func (a *App) handlePriceAlertCommand(ctx context.Context, db databaseExecutor, 
 }
 
 func (a *App) priceAlertCommandScreen(ctx context.Context, db databaseExecutor, updateID, chatID int64, lang string, args []string) (screen, error) {
-	if len(args) == 1 && args[0] == "list" {
-		return a.priceAlertListScreen(ctx, db, chatID, lang)
+	if len(args) == 0 || (len(args) == 1 && args[0] == "list") {
+		return a.myAlertsScreen(ctx, db, chatID, lang, 0, "")
 	}
 	if !a.priceAlertsEnabled {
 		return alertsDisabledScreen(lang), nil
 	}
-	symbol := startCoin + "USDT"
-	if len(args) > 0 {
-		var ok bool
-		if symbol, ok = alertSymbol(args[0]); !ok || len(args) > 2 {
-			return invalidAlertScreen(lang), nil
-		}
+	symbol, ok := alertSymbol(args[0])
+	if !ok || len(args) > 2 {
+		return invalidAlertScreen(lang), nil
 	}
 	if len(args) == 2 {
 		return a.createPercentAlertScreen(ctx, db, updateID, chatID, lang, symbol, args[1])
@@ -112,13 +108,15 @@ func (a *App) priceAlertCallbackScreen(ctx context.Context, db databaseExecutor,
 	case data == apptelegram.AlertHomeCallback:
 		return a.startScreen(lang, now), nil
 	case data == apptelegram.AlertListCallback:
-		return a.priceAlertListScreen(ctx, db, chatID, lang)
+		return a.myAlertsScreen(ctx, db, chatID, lang, 0, "")
 	case strings.HasPrefix(data, apptelegram.AlertDeletePrefix):
-		return a.deletePriceAlertScreen(ctx, db, chatID, lang, strings.TrimPrefix(data, apptelegram.AlertDeletePrefix))
+		return a.removePriceAlertScreen(ctx, db, chatID, lang, strings.TrimPrefix(data, apptelegram.AlertDeletePrefix))
 	case strings.HasPrefix(data, apptelegram.AlertUndoPrefix):
 		return a.undoPriceAlertScreen(ctx, db, chatID, lang, data)
 	case !a.priceAlertsEnabled:
 		return alertsDisabledScreen(lang), nil
+	case strings.HasPrefix(data, apptelegram.AlertRestorePrefix):
+		return a.restorePriceAlertScreen(ctx, db, chatID, lang, strings.TrimPrefix(data, apptelegram.AlertRestorePrefix))
 	case data == apptelegram.AlertMenuCallback:
 		return a.alertLevelsScreen(lang, startCoin+"USDT", "", now), nil
 	case strings.HasPrefix(data, apptelegram.AlertCoinPrefix):
@@ -192,32 +190,18 @@ func (a *App) createLevelAlertsScreen(ctx context.Context, db databaseExecutor, 
 	case "":
 		return a.alertCreatedScreen(lang, symbol, alerts, pair), nil
 	case "passed":
-		entry, _ := a.priceCache.Load(symbol)
-		heading := fmt.Sprintf(apptelegram.AlertText(lang, "passed"), coinLabel(symbol),
-			apptelegram.FormatUSD(lang, entry.Current), apptelegram.FormatUSD(lang, levels[0].Target))
-		return a.alertLevelsScreen(lang, symbol, heading, time.Now().UTC()), nil
+		return a.passedLevelScreen(lang, symbol, levels[0].Target), nil
 	default:
 		return alertProblemScreen(lang, symbol, problem), nil
 	}
 }
 
-func (a *App) deletePriceAlertScreen(ctx context.Context, db databaseExecutor, chatID int64, lang, rawID string) (screen, error) {
-	key := "not_found"
-	if id, err := strconv.ParseInt(rawID, 10, 64); err == nil && id > 0 {
-		canceled, err := a.cancelPriceAlert(ctx, db, chatID, id)
-		if err != nil {
-			return screen{}, err
-		}
-		if canceled {
-			key = "canceled"
-		}
-	}
-	list, err := a.priceAlertListScreen(ctx, db, chatID, lang)
-	if err != nil {
-		return screen{}, err
-	}
-	list.text = apptelegram.AlertText(lang, key) + "\n\n" + list.text
-	return list, nil
+// passedLevelScreen пояснює, що ціна вже за рівнем, і пропонує нові.
+func (a *App) passedLevelScreen(lang, symbol string, target float64) screen {
+	entry, _ := a.priceCache.Load(symbol)
+	heading := fmt.Sprintf(apptelegram.AlertText(lang, "passed"), coinLabel(symbol),
+		apptelegram.FormatUSD(lang, entry.Current), apptelegram.FormatUSD(lang, target))
+	return a.alertLevelsScreen(lang, symbol, heading, time.Now().UTC())
 }
 
 func (a *App) undoPriceAlertScreen(ctx context.Context, db databaseExecutor, chatID int64, lang, data string) (screen, error) {
@@ -252,37 +236,4 @@ func (a *App) undoPriceAlertScreen(ctx context.Context, db databaseExecutor, cha
 	}
 	// Одразу показуємо рівні: картка «Стежу за…» після скасування вводила б в оману.
 	return a.alertLevelsScreen(lang, coin+"USDT", "*"+apptelegram.AlertText(lang, key)+"*", time.Now().UTC()), nil
-}
-
-func (a *App) priceAlertListScreen(ctx context.Context, db databaseExecutor, chatID int64, lang string) (screen, error) {
-	alerts, err := a.listPriceAlerts(ctx, db, chatID)
-	if err != nil {
-		return screen{}, err
-	}
-	lines := []string{"*" + apptelegram.AlertText(lang, "list") + "*"}
-	if len(alerts) == 0 {
-		lines = []string{apptelegram.AlertText(lang, "empty")}
-	}
-	var rows [][]tgbotapi.InlineKeyboardButton
-	for _, alert := range alerts {
-		state := alert.Status
-		if alert.Delivery != "" {
-			state = alert.Delivery
-		}
-		if state == "canceled" {
-			state = "canceled_state"
-		}
-		lines = append(lines, fmt.Sprintf("#%d %s %s: %s → %s (%s)", alert.ID, coinLabel(alert.Symbol),
-			apptelegram.FormatAlertPercent(alert.Percent), apptelegram.FormatUSD(lang, alert.Base),
-			apptelegram.FormatUSD(lang, alert.Target), apptelegram.AlertText(lang, state)))
-		if alert.Status == "active" || alert.Delivery == "pending" || alert.Delivery == "sending" {
-			rows = append(rows, tgbotapi.NewInlineKeyboardRow(tgbotapi.NewInlineKeyboardButtonData(
-				fmt.Sprintf(apptelegram.AlertText(lang, "cancel"), alert.ID),
-				fmt.Sprintf("%s%d", apptelegram.AlertDeletePrefix, alert.ID))))
-		}
-	}
-	rows = append(rows, tgbotapi.NewInlineKeyboardRow(
-		tgbotapi.NewInlineKeyboardButtonData(apptelegram.AlertText(lang, "btn_pick"), apptelegram.AlertCoinPrefix+startCoin)))
-	keyboard := tgbotapi.NewInlineKeyboardMarkup(rows...)
-	return screen{text: strings.Join(lines, "\n"), keyboard: &keyboard, ownMessage: true}, nil
 }

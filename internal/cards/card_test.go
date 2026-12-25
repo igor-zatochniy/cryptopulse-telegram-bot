@@ -43,7 +43,22 @@ func sampleCards() map[string]Card {
 		"triggered low": with(Triggered, func(c *Card) {
 			c.Down, c.Base, c.Percent = 62280, 65600, -5
 		}),
+		"mine":      {Kind: Mine, UAHRate: 45.74, Alerts: sampleAlerts(3), Bot: base.Bot, Time: base.Time},
+		"mine long": {Kind: Mine, UAHRate: 45.74, Alerts: sampleAlerts(11), Bot: base.Bot, Time: base.Time},
 	}
+}
+
+func sampleAlerts(count int) []Alert {
+	alerts := []Alert{
+		{Coin: "BTC", Price: 66240, Base: 65388, Target: 68683},
+		{Coin: "SOL", Price: 76.85, Base: 67, Target: 81.6, State: Removed},
+		{Coin: "ETH", Price: 1752, Base: 1821, Target: 1638},
+		{Coin: "BNB", Price: 571.2, Base: 560, Target: 571, State: Fired},
+	}
+	for len(alerts) < count {
+		alerts = append(alerts, alerts...)
+	}
+	return alerts[:count]
 }
 
 func render(t *testing.T, card Card) image.Image {
@@ -69,7 +84,14 @@ func TestEveryCardRendersInEveryLanguage(t *testing.T) {
 		for _, lang := range []string{"ua", "en", "ru"} {
 			card.Lang = lang
 			picture := render(t, card)
-			if want := image.Pt(346*scale, heights[card.Kind]*scale); picture.Bounds().Size() != want {
+			height := heights[card.Kind]
+			switch rows := len(card.Alerts); {
+			case rows > maxFullRows:
+				height = 46*rows + 34
+			case rows > 0:
+				height = 106*rows + 34
+			}
+			if want := image.Pt(346*scale, height*scale); picture.Bounds().Size() != want {
 				t.Errorf("%s/%s size = %v, want %v", name, lang, picture.Bounds().Size(), want)
 			}
 		}
@@ -115,17 +137,55 @@ func TestExtremeCardsStillRender(t *testing.T) {
 	near.Up = 62275
 	flat := cards["triggered up"]
 	flat.Up, flat.History = flat.Price, []float64{flat.Price, flat.Price}
+	mine := Card{Kind: Mine, UAHRate: 999.99, Bot: "@btc_eth_usdt_bot", Time: "20:17, Київ", Alerts: []Alert{
+		{Coin: "BTC", Price: 987654321, Base: 187654321, Target: 1987654321}, {Coin: "BNB", Price: 465, Base: 731.81, Target: 1317},
+		{Coin: "SOL", Price: 0.0123, Base: 0.0124, Target: 0.0001},
+	}}
 	exact := cards["triggered low"]
 	exact.Percent, exact.UAHRate = -99.99, 0
-	for name, card := range map[string]Card{"huge": huge, "far": far, "near": near, "flat": flat, "exact": exact} {
+	for name, card := range map[string]Card{"huge": huge, "far": far, "near": near, "flat": flat, "exact": exact, "mine": mine} {
 		for _, lang := range []string{"ua", "en", "ru"} {
 			card.Lang = lang
 			picture := render(t, card)
 			for y := 0; y < 130*scale; y++ {
-				if got := color.NRGBAModel.Convert(picture.At(picture.Bounds().Dx()-2, y)); card.Kind != Triggered && got != background {
+				if got := color.NRGBAModel.Convert(picture.At(picture.Bounds().Dx()-2, y)); card.Kind != Triggered && got != background && got != divider {
 					t.Fatalf("%s/%s: text reaches the right edge at y=%d", name, lang, y/scale)
 				}
 			}
+		}
+	}
+}
+
+// Маркер стоїть там, де ціна на шляху від встановлення до рівня, і не виходить за межі смуги.
+func TestAlertProgressFollowsThePrice(t *testing.T) {
+	card := sampleCards()["mine"]
+	card.Alerts = []Alert{
+		{Coin: "BTC", Price: 105, Base: 100, Target: 110}, {Coin: "ETH", Price: 95, Base: 100, Target: 110}, {Coin: "SOL", Price: 98, Base: 100, Target: 90},
+	}
+	picture := render(t, card)
+	for i, want := range []float64{172, 22, 82} {
+		if got := at(picture, want, 106*float64(i)+55); got != white {
+			t.Errorf("alert %d marker = %v at x=%v, want white", i, got, want)
+		}
+	}
+	if got := at(picture, 100, 55); got != rise {
+		t.Errorf("passed part of the way = %v, want %v", got, rise)
+	}
+	if got := at(picture, 50, 106*2+55); got != fall {
+		t.Errorf("passed part of the fall = %v, want %v", got, fall)
+	}
+	if got := at(picture, 250, 55); got != grid {
+		t.Errorf("rest of the way = %v, want %v", got, grid)
+	}
+}
+
+func TestInvalidAlertRowsAreRejected(t *testing.T) {
+	for name, alerts := range map[string][]Alert{
+		"none": nil, "no coin": {{Price: 1, Base: 1, Target: 2}}, "no price": {{Coin: "BTC", Base: 1, Target: 2}},
+		"no way": {{Coin: "BTC", Price: 1, Base: 2, Target: 2}}, "infinite": {{Coin: "BTC", Price: 1, Base: 1, Target: math.Inf(1)}},
+	} {
+		if data, err := (Card{Kind: Mine, Alerts: alerts}).Render(); err == nil || data != nil {
+			t.Errorf("%s: rendered %d bytes, err=%v", name, len(data), err)
 		}
 	}
 }

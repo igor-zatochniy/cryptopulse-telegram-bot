@@ -15,10 +15,10 @@ func (a *App) syncPriceAlertMenu(ctx context.Context) {
 	scope := tgbotapi.NewBotCommandScopeDefault()
 	var defaults []tgbotapi.BotCommand
 	for _, locale := range []struct{ code, description string }{
-		{"", "Зростання або падіння ціни на X%"},
-		{"uk", "Зростання або падіння ціни на X%"},
-		{"en", "Price rise or fall by X%"},
-		{"ru", "Рост или падение цены на X%"},
+		{"", "Мої алерти"},
+		{"uk", "Мої алерти"},
+		{"en", "My alerts"},
+		{"ru", "Мои алерты"},
 	} {
 		if ctx.Err() != nil {
 			return
