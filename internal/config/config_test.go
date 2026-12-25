@@ -72,6 +72,21 @@ func setRequiredEnvironment(t *testing.T) {
 	t.Setenv("CRON_SECRET", "cron-secret")
 	t.Setenv("METRICS_SECRET", "metrics-secret")
 	t.Setenv("PRICE_ALERTS_ENABLED", "")
+	t.Setenv("PRICE_CARDS_ENABLED", "")
+}
+
+func TestPriceCardsAreOnUnlessDisabled(t *testing.T) {
+	setRequiredEnvironment(t)
+	for value, want := range map[string]bool{"": true, "true": true, "false": false} {
+		t.Setenv("PRICE_CARDS_ENABLED", value)
+		if cfg, err := Load(); err != nil || cfg.PriceCardsEnabled != want {
+			t.Fatalf("flag %q: enabled=%v, err=%v", value, cfg.PriceCardsEnabled, err)
+		}
+	}
+	t.Setenv("PRICE_CARDS_ENABLED", "invalid")
+	if _, err := Load(); err == nil {
+		t.Fatal("accepted invalid PRICE_CARDS_ENABLED")
+	}
 }
 
 func TestPriceAlertsRequireExplicitEnablement(t *testing.T) {

@@ -23,6 +23,7 @@ type Config struct {
 	Port                  string
 	TelegramUpdateWorkers int
 	PriceAlertsEnabled    bool
+	PriceCardsEnabled     bool
 }
 
 // Load читає локальний .env, якщо він існує, та перевіряє обов'язкові змінні.
@@ -43,12 +44,13 @@ func Load() (Config, error) {
 		)
 	}
 
-	alertsEnabled := false
-	if raw := os.Getenv("PRICE_ALERTS_ENABLED"); raw != "" {
-		alertsEnabled, err = strconv.ParseBool(raw)
-		if err != nil {
-			return Config{}, fmt.Errorf("PRICE_ALERTS_ENABLED must be a boolean")
-		}
+	alertsEnabled, err := optionalBool("PRICE_ALERTS_ENABLED", false)
+	if err != nil {
+		return Config{}, err
+	}
+	cardsEnabled, err := optionalBool("PRICE_CARDS_ENABLED", true)
+	if err != nil {
+		return Config{}, err
 	}
 	cfg := Config{
 		DatabaseURL:           os.Getenv("DATABASE_URL"),
@@ -59,6 +61,7 @@ func Load() (Config, error) {
 		Port:                  Port(),
 		TelegramUpdateWorkers: updateWorkers,
 		PriceAlertsEnabled:    alertsEnabled,
+		PriceCardsEnabled:     cardsEnabled,
 	}
 
 	required := []struct {
@@ -89,6 +92,19 @@ func Port() string {
 		return port
 	}
 	return defaultPort
+}
+
+func optionalBool(name string, defaultValue bool) (bool, error) {
+	raw := os.Getenv(name)
+	if raw == "" {
+		return defaultValue, nil
+	}
+
+	value, err := strconv.ParseBool(raw)
+	if err != nil {
+		return false, fmt.Errorf("%s must be a boolean", name)
+	}
+	return value, nil
 }
 
 func optionalPositiveInt(name string, defaultValue int) (int, error) {

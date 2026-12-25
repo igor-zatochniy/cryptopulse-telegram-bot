@@ -23,13 +23,21 @@ type Subscriber struct {
 
 type PriceEntry struct {
 	Current   float64
-	Previous  float64
 	UpdatedAt time.Time
 }
 
 type PriceCache struct {
-	mu    sync.RWMutex
-	store map[string]PriceEntry
+	mu       sync.RWMutex
+	store    map[string]PriceEntry
+	dayOpens map[string]PriceEntry
+	history  map[string]PriceHistory
+}
+
+// PriceHistory — ціни закриття для графіків: за добу та за 30 днів, від старих до нових.
+type PriceHistory struct {
+	Day       []float64
+	Month     []float64
+	UpdatedAt time.Time
 }
 
 func (c *PriceCache) Load(symbol string) (PriceEntry, bool) {
@@ -50,26 +58,55 @@ func (c *PriceCache) StoreAt(symbol string, newPrice float64, updatedAt time.Tim
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.store[symbol] = PriceEntry{Current: newPrice, UpdatedAt: updatedAt}
+}
 
-	oldEntry, ok := c.store[symbol]
-	if !ok {
-		c.store[symbol] = PriceEntry{
-			Current:   newPrice,
-			Previous:  newPrice,
-			UpdatedAt: updatedAt,
-		}
-		return
+// StoreDayOpen запам'ятовує ціну на початку поточного 24-годинного вікна Binance.
+func (c *PriceCache) StoreDayOpen(symbol string, price float64, updatedAt time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.dayOpens == nil {
+		c.dayOpens = make(map[string]PriceEntry)
 	}
+	c.dayOpens[symbol] = PriceEntry{Current: price, UpdatedAt: updatedAt}
+}
 
-	c.store[symbol] = PriceEntry{
-		Current:   newPrice,
-		Previous:  oldEntry.Current,
-		UpdatedAt: updatedAt,
+// DayChange повертає зміну ціни за 24 години у відсотках або false, якщо свіжих даних про неї немає.
+func (c *PriceCache) DayChange(symbol string, now time.Time) (float64, bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	entry, hasPrice := c.store[symbol]
+	open, hasOpen := c.dayOpens[symbol]
+	if !hasPrice || !hasOpen || priceAge(now, open.UpdatedAt) > dayOpenFreshnessLimit {
+		return 0, false
 	}
+	return (entry.Current - open.Current) / open.Current * 100, true
+}
+
+// StoreHistory зберігає ряди, які після цього не змінюються: їх читають без копіювання.
+func (c *PriceCache) StoreHistory(symbol string, history PriceHistory) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.history == nil {
+		c.history = make(map[string]PriceHistory)
+	}
+	c.history[symbol] = history
+}
+
+// History повертає порожню історію, якщо графік уже не відповідав би поточній ціні.
+func (c *PriceCache) History(symbol string, now time.Time) PriceHistory {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	history := c.history[symbol]
+	if priceAge(now, history.UpdatedAt) > historyFreshnessLimit {
+		return PriceHistory{}
+	}
+	return history
 }
 
 type NotificationJob struct {
 	Kind         string
+	Card         string
 	PriceAlertID int64
 	ID           int64
 	ChatID       int64
@@ -107,6 +144,8 @@ type App struct {
 	cronSecret         string
 	metricsSecret      string
 	priceAlertsEnabled bool
+	priceCardsEnabled  bool
+	cardImages         cardImages
 	producerMu         sync.Mutex
 	producerWG         sync.WaitGroup
 	shuttingDown       bool

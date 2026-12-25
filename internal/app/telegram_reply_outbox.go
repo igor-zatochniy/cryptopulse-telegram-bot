@@ -29,6 +29,10 @@ type TelegramReply struct {
 	MessageID   int
 	Text        string
 	ReplyMarkup string
+	// Card — картка у форматі messageCard; порожній рядок означає звичайний текст.
+	Card string
+	// PhotoMessage — редагуємо повідомлення з фото: у нього змінюється підпис, а не текст.
+	PhotoMessage bool
 }
 
 type TelegramReplyJob struct {
@@ -40,6 +44,9 @@ type TelegramReplyJob struct {
 	ReplyMarkup sql.NullString
 	ClaimToken  string
 	Attempts    int
+
+	Card         string
+	PhotoMessage bool
 }
 
 type telegramCallbackAnswer struct {
@@ -254,7 +261,9 @@ func (a *App) claimPendingTelegramReply(ctx context.Context) (*TelegramReplyJob,
 		          tr.message_text,
 		          tr.reply_markup::text,
 		          tr.claim_token::text,
-		          tr.attempts
+		          tr.attempts,
+		          COALESCE(tr.card::text, ''),
+		          tr.photo_message
 	`, workers.PostgresInterval(workers.TelegramReplyClaimWindow), candidate.id).Scan(
 			&job.ID,
 			&job.Operation,
@@ -264,6 +273,8 @@ func (a *App) claimPendingTelegramReply(ctx context.Context) (*TelegramReplyJob,
 			&job.ReplyMarkup,
 			&job.ClaimToken,
 			&job.Attempts,
+			&job.Card,
+			&job.PhotoMessage,
 		)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
@@ -448,8 +459,14 @@ func (a *App) sendTelegramReply(job TelegramReplyJob) (int, error) {
 		markup = &decoded
 	}
 
+	card := decodeMessageCard(job.Card)
 	switch job.Operation {
 	case telegramReplySendMessage:
+		if card != nil {
+			if messageID, handled, err := a.sendCard(job.ChatID, 0, card, job.Text, markup); handled {
+				return messageID, err
+			}
+		}
 		msg := tgbotapi.NewMessage(job.ChatID, job.Text)
 		msg.ParseMode = "Markdown"
 		if markup != nil {
@@ -458,6 +475,18 @@ func (a *App) sendTelegramReply(job TelegramReplyJob) (int, error) {
 		sentMessage, err := a.bot.Send(msg)
 		return sentMessage.MessageID, err
 	case telegramReplyEditMessage:
+		if card != nil {
+			if messageID, handled, err := a.sendCard(job.ChatID, job.MessageID, card, job.Text, markup); handled {
+				return messageID, err
+			}
+		}
+		if job.PhotoMessage {
+			edit := tgbotapi.NewEditMessageCaption(job.ChatID, job.MessageID, job.Text)
+			edit.ParseMode = "Markdown"
+			edit.ReplyMarkup = markup
+			sentMessage, err := a.bot.Send(edit)
+			return sentMessage.MessageID, err
+		}
 		edit := tgbotapi.NewEditMessageText(job.ChatID, job.MessageID, job.Text)
 		edit.ParseMode = "Markdown"
 		if markup != nil {

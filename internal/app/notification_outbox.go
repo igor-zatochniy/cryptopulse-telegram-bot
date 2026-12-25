@@ -158,12 +158,7 @@ func (a *App) createCronNotificationJobs(ctx context.Context) (int, error) {
 			apptelegram.Text(due.lang, "alert_hdr"),
 			a.formatScheduledNotificationTime(due.at),
 		)
-		text := fmt.Sprintf(
-			"%s\n\n%s\n\n_%s_",
-			header,
-			pricesTextLocal,
-			apptelegram.Text(due.lang, "dynamics"),
-		)
+		text := fmt.Sprintf("%s\n\n%s", header, pricesTextLocal)
 
 		chatIDs = append(chatIDs, due.chatID)
 		languages = append(languages, due.lang)
@@ -286,7 +281,7 @@ func (a *App) claimPendingNotificationJob(ctx context.Context) (*NotificationJob
 			OR nj.claimed_until < NOW()
 		)
 		RETURNING nj.id, nj.chat_id, nj.language_code, nj.message_text, nj.claim_token::text, nj.scheduled_at, nj.attempts,
-		          nj.kind, COALESCE(nj.price_alert_id, 0)
+		          nj.kind, COALESCE(nj.price_alert_id, 0), COALESCE(nj.card::text, '')
 	`, workers.PostgresInterval(workers.NotificationJobClaimWindow), candidate.id).Scan(
 			&job.ID,
 			&job.ChatID,
@@ -297,6 +292,7 @@ func (a *App) claimPendingNotificationJob(ctx context.Context) (*NotificationJob
 			&job.Attempts,
 			&job.Kind,
 			&job.PriceAlertID,
+			&job.Card,
 		)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
@@ -358,6 +354,11 @@ func (a *App) processNotificationJob(ctx context.Context, job NotificationJob) {
 		return
 	}
 
+	keyboard := apptelegram.RefreshKeyboard(job.Lang)
+	if job.Kind == notificationPriceAlert {
+		keyboard = a.triggeredAlertKeyboard(ctx, job)
+	}
+
 	claimCtx, claimCancel := context.WithTimeout(ctx, workers.NotificationClaimValidationTimeout)
 	err = a.ensureNotificationJobClaimCurrent(claimCtx, job)
 	claimCancel()
@@ -371,13 +372,7 @@ func (a *App) processNotificationJob(ctx context.Context, job NotificationJob) {
 		return
 	}
 
-	msg := tgbotapi.NewMessage(job.ChatID, notificationMessageForDelivery(job, time.Now().UTC()))
-	msg.ParseMode = "Markdown"
-	if job.Kind != notificationPriceAlert {
-		msg.ReplyMarkup = apptelegram.RefreshKeyboard(job.Lang)
-	}
-
-	sentMessage, err := a.bot.Send(msg)
+	sentMessageID, err := a.sendNotification(job, keyboard)
 	if err != nil {
 		errorType := "transient"
 		safeErr := a.safeTelegramError(err)
@@ -426,7 +421,7 @@ func (a *App) processNotificationJob(ctx context.Context, job NotificationJob) {
 		ctx,
 		"notification",
 		job.ID,
-		sentMessage.MessageID,
+		sentMessageID,
 		func(finalCtx context.Context) error {
 			return a.markNotificationJobSentOnce(finalCtx, job)
 		},
@@ -445,7 +440,7 @@ func (a *App) processNotificationJob(ctx context.Context, job NotificationJob) {
 			"chat_id",
 			job.ChatID,
 			"telegram_message_id",
-			sentMessage.MessageID,
+			sentMessageID,
 			"finalization_attempts",
 			finalizationAttempts,
 			"error",
@@ -456,6 +451,22 @@ func (a *App) processNotificationJob(ctx context.Context, job NotificationJob) {
 	}
 
 	observeNotificationDelivery(job, "sent")
+}
+
+func (a *App) sendNotification(job NotificationJob, keyboard *tgbotapi.InlineKeyboardMarkup) (int, error) {
+	text := notificationMessageForDelivery(job, time.Now().UTC())
+	if card := decodeMessageCard(job.Card); card != nil {
+		if messageID, handled, err := a.sendCard(job.ChatID, 0, card, text, keyboard); handled {
+			return messageID, err
+		}
+	}
+	msg := tgbotapi.NewMessage(job.ChatID, text)
+	msg.ParseMode = "Markdown"
+	if keyboard != nil {
+		msg.ReplyMarkup = keyboard
+	}
+	sentMessage, err := a.bot.Send(msg)
+	return sentMessage.MessageID, err
 }
 
 func observeNotificationDelivery(job NotificationJob, status string) {

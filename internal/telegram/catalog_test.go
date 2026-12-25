@@ -22,11 +22,11 @@ func TestSubscriptionMessagesDoNotPromiseFixedInterval(t *testing.T) {
 	}
 }
 
-func TestDynamicsMessagesDescribePreviousSuccessfulUpdate(t *testing.T) {
+func TestDynamicsMessagesDescribeDailyChange(t *testing.T) {
 	want := map[string]string{
-		"ua": "Зміна від попереднього успішного оновлення",
-		"en": "Change since the previous successful update",
-		"ru": "Изменение с предыдущего успешного обновления",
+		"ua": "Зміна за 24 години",
+		"en": "Change over 24 hours",
+		"ru": "Изменение за 24 часа",
 	}
 
 	for language, expected := range want {
@@ -36,7 +36,7 @@ func TestDynamicsMessagesDescribePreviousSuccessfulUpdate(t *testing.T) {
 	}
 }
 
-func TestIntervalKeyboardOffersPromisedDailyInterval(t *testing.T) {
+func TestIntervalKeyboardOffersDailyInterval(t *testing.T) {
 	for _, row := range IntervalKeyboard("ua").InlineKeyboard {
 		for _, button := range row {
 			if button.CallbackData != nil && *button.CallbackData == "int_1440" {
@@ -44,7 +44,7 @@ func TestIntervalKeyboardOffersPromisedDailyInterval(t *testing.T) {
 			}
 		}
 	}
-	t.Fatal("interval keyboard has no 24-hour option promised by the welcome message")
+	t.Fatal("interval keyboard has no 24-hour option")
 }
 
 func TestIsRejectedRequest(t *testing.T) {

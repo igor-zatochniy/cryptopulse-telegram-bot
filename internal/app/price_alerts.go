@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
+
 	apptelegram "github.com/igor-zatochniy/cryptopulse-telegram-bot/internal/telegram"
 )
 
@@ -85,40 +87,125 @@ func alertTarget(base, percent float64) (float64, error) {
 	return target, nil
 }
 
-func (a *App) createPriceAlert(ctx context.Context, db databaseExecutor, updateID, chatID int64, lang, symbol string, percent float64) (priceAlert, string, error) {
+// alertLevel — рівень із кнопки: ціна й напрямок, у якому вона має до нього дійти.
+type alertLevel struct {
+	Target float64
+	Rising bool
+}
+
+// alertPercentBetween повертає відстань до рівня у відсотках із точністю, яку зберігає БД.
+func alertPercentBetween(base, target float64) (float64, error) {
+	if !isValidMarketPrice(base) || !isValidMarketPrice(target) || base == target {
+		return 0, errors.New("invalid alert level")
+	}
+	percent := math.Round((target/base-1)*10000) / 100
+	if percent == 0 {
+		// Рівень зовсім поруч із ціною: зберігаємо напрямок найменшим допустимим відсотком.
+		percent = math.Copysign(0.01, target-base)
+	}
+	if percent < -99.99 || percent > 1000 {
+		return 0, errors.New("alert level outside supported range")
+	}
+	return percent, nil
+}
+
+// priceAlertBase повертає свіжу ціну й кількість зайнятих місць у ліміті чату.
+// Inbox утримує chat lock: перевірка ліміту й INSERT серіалізовані між replicas.
+func (a *App) priceAlertBase(ctx context.Context, db databaseExecutor, chatID int64, symbol string) (PriceEntry, int, string, error) {
 	entry, ok := a.priceCache.Load(symbol)
 	if !ok || entry.UpdatedAt.IsZero() {
-		return priceAlert{}, "stale", nil
+		return PriceEntry{}, 0, "stale", nil
 	}
-	target, err := alertTarget(entry.Current, percent)
-	if err != nil {
-		return priceAlert{}, "invalid", nil
-	}
-
-	// Inbox утримує chat lock: перевірка ліміту й INSERT серіалізовані між replicas.
 	var count int
 	var databaseNow time.Time
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*), clock_timestamp() FROM price_alerts AS pa
 		WHERE pa.chat_id = $1 AND (pa.status = 'active' OR EXISTS (
 			SELECT 1 FROM notification_jobs WHERE price_alert_id = pa.id AND status IN ('pending', 'sending')
 		))`, chatID).Scan(&count, &databaseNow); err != nil {
-		return priceAlert{}, "", err
+		return PriceEntry{}, 0, "", err
 	}
 	if entry.UpdatedAt.After(databaseNow) || priceAge(databaseNow, entry.UpdatedAt) > priceFreshnessLimit {
-		return priceAlert{}, "stale", nil
+		return PriceEntry{}, 0, "stale", nil
+	}
+	return entry, count, "", nil
+}
+
+func insertPriceAlert(ctx context.Context, db databaseExecutor, updateID int64, alert *priceAlert) error {
+	return db.QueryRowContext(ctx, `INSERT INTO price_alerts
+		(chat_id, source_update_id, symbol, language_code, change_percent, base_price, base_price_at, target_price, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, clock_timestamp())
+		ON CONFLICT DO NOTHING RETURNING id`, alert.ChatID, updateID, alert.Symbol, alert.Lang,
+		alert.Percent, alert.Base, alert.BaseAt, alert.Target).Scan(&alert.ID)
+}
+
+func (a *App) createPriceAlert(ctx context.Context, db databaseExecutor, updateID, chatID int64, lang, symbol string, percent float64) (priceAlert, string, error) {
+	entry, count, problem, err := a.priceAlertBase(ctx, db, chatID, symbol)
+	if err != nil || problem != "" {
+		return priceAlert{}, problem, err
+	}
+	target, err := alertTarget(entry.Current, percent)
+	if err != nil {
+		return priceAlert{}, "invalid", nil
 	}
 	if count >= maxActivePriceAlerts {
 		return priceAlert{}, "limit", nil
 	}
 	alert := priceAlert{ChatID: chatID, Symbol: symbol, Lang: lang, Percent: percent, Base: entry.Current, BaseAt: entry.UpdatedAt, Target: target}
-	err = db.QueryRowContext(ctx, `INSERT INTO price_alerts
-		(chat_id, source_update_id, symbol, language_code, change_percent, base_price, base_price_at, target_price, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, clock_timestamp())
-		ON CONFLICT DO NOTHING RETURNING id`, chatID, updateID, symbol, lang, percent, entry.Current, entry.UpdatedAt, target).Scan(&alert.ID)
+	err = insertPriceAlert(ctx, db, updateID, &alert)
 	if errors.Is(err, sql.ErrNoRows) {
 		return priceAlert{}, "duplicate", nil
 	}
 	return alert, "", err
+}
+
+// createPriceAlertsAtLevels ставить алерти рівно на ціни з кнопок. Рівні, які ціна вже пройшла, пропускаються;
+// для вже активного рівня повертається наявний алерт, тому повторне натискання безпечне.
+func (a *App) createPriceAlertsAtLevels(ctx context.Context, db databaseExecutor, updateID, chatID int64, lang, symbol string, levels []alertLevel) ([]priceAlert, string, error) {
+	entry, count, problem, err := a.priceAlertBase(ctx, db, chatID, symbol)
+	if err != nil || problem != "" {
+		return nil, problem, err
+	}
+
+	var alerts []priceAlert
+	missing := 0
+	for _, level := range levels {
+		if level.Target == entry.Current || (level.Target > entry.Current) != level.Rising {
+			continue
+		}
+		percent, err := alertPercentBetween(entry.Current, level.Target)
+		if err != nil {
+			return nil, "invalid", nil
+		}
+		alert := priceAlert{ChatID: chatID, Symbol: symbol, Lang: lang, Percent: percent, Base: entry.Current, BaseAt: entry.UpdatedAt, Target: level.Target}
+		err = db.QueryRowContext(ctx, `SELECT id FROM price_alerts
+			WHERE chat_id = $1 AND symbol = $2 AND target_price = $3 AND status = 'active'`,
+			chatID, symbol, level.Target).Scan(&alert.ID)
+		if errors.Is(err, sql.ErrNoRows) {
+			missing++
+		} else if err != nil {
+			return nil, "", err
+		}
+		alerts = append(alerts, alert)
+	}
+	if len(alerts) == 0 {
+		return nil, "passed", nil
+	}
+	if missing > 0 && count+missing > maxActivePriceAlerts {
+		return nil, "limit", nil
+	}
+	for i := range alerts {
+		if alerts[i].ID != 0 {
+			continue
+		}
+		err := insertPriceAlert(ctx, db, updateID, &alerts[i])
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, "duplicate", nil
+		}
+		if err != nil {
+			return nil, "", err
+		}
+	}
+	return alerts, "", nil
 }
 
 func (a *App) listPriceAlerts(ctx context.Context, db databaseExecutor, chatID int64) ([]priceAlert, error) {
@@ -306,7 +393,7 @@ func (a *App) triggerPriceAlertBatch(ctx context.Context, candidates []priceAler
 		return 0, err
 	}
 	var alertIDs, chatIDs []int64
-	var languages, texts []string
+	var languages, texts, cardData []string
 	var scheduledAt []time.Time
 	for rows.Next() {
 		var triggered priceAlertCrossing
@@ -320,6 +407,7 @@ func (a *App) triggerPriceAlertBatch(ctx context.Context, candidates []priceAler
 		chatIDs = append(chatIDs, alert.ChatID)
 		languages = append(languages, alert.Lang)
 		texts = append(texts, a.priceAlertTriggeredText(*alert, triggered.price, triggered.at))
+		cardData = append(cardData, a.triggeredCard(*alert, triggered.price, triggered.at).encode())
 		scheduledAt = append(scheduledAt, triggered.at)
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
@@ -330,12 +418,13 @@ func (a *App) triggerPriceAlertBatch(ctx context.Context, candidates []priceAler
 	}
 
 	if _, err := tx.ExecContext(ctx, `INSERT INTO notification_jobs
-		(chat_id, language_code, message_text, scheduled_at, next_attempt_at, kind, price_alert_id)
-		SELECT job.chat_id, job.language_code, job.message_text, job.scheduled_at, NOW(), 'price_alert', job.price_alert_id
-		FROM unnest($1::bigint[], $2::text[], $3::text[], $4::timestamptz[], $5::bigint[])
-			AS job(chat_id, language_code, message_text, scheduled_at, price_alert_id)
+		(chat_id, language_code, message_text, scheduled_at, next_attempt_at, kind, price_alert_id, card)
+		SELECT job.chat_id, job.language_code, job.message_text, job.scheduled_at, NOW(), 'price_alert', job.price_alert_id,
+			NULLIF(job.card, '')::jsonb
+		FROM unnest($1::bigint[], $2::text[], $3::text[], $4::timestamptz[], $5::bigint[], $6::text[])
+			AS job(chat_id, language_code, message_text, scheduled_at, price_alert_id, card)
 		ORDER BY job.price_alert_id`,
-		chatIDs, languages, texts, scheduledAt, alertIDs); err != nil {
+		chatIDs, languages, texts, scheduledAt, alertIDs, cardData); err != nil {
 		return 0, err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM price_alert_crossings WHERE alert_id = ANY($1::bigint[])`, alertIDs); err != nil {
@@ -368,9 +457,58 @@ func (a *App) triggerPriceAlertsSeparately(ctx context.Context, candidates []pri
 }
 
 func (a *App) priceAlertTriggeredText(alert priceAlert, price float64, observedAt time.Time) string {
-	return fmt.Sprintf(apptelegram.AlertText(alert.Lang, "triggered_message"),
-		strings.TrimSuffix(alert.Symbol, "USDT"), alert.Percent, alert.Base, alert.Target, price,
-		observedAt.In(a.kyivLoc).Format("02.01.2006 15:04:05"))
+	lang := alert.Lang
+	heading := "triggered_up"
+	if alert.Percent < 0 {
+		heading = "triggered_down"
+	}
+	priceLine := fmt.Sprintf(apptelegram.AlertText(lang, "triggered_price"),
+		observedAt.In(a.kyivLoc).Format("02.01 15:04"), apptelegram.FormatUSD(lang, price))
+	if rate, ok := a.uahRate(time.Now().UTC()); ok {
+		priceLine += fmt.Sprintf(apptelegram.AlertText(lang, "triggered_uah"), apptelegram.FormatUAH(lang, price*rate))
+	}
+	lines := []string{
+		"*" + fmt.Sprintf(apptelegram.AlertText(lang, heading), coinLabel(alert.Symbol),
+			apptelegram.FormatAlertPercent(alert.Percent), apptelegram.FormatUSD(lang, alert.Target)) + "*",
+		"",
+		priceLine,
+		fmt.Sprintf(apptelegram.AlertText(lang, "triggered_base"), apptelegram.FormatUSD(lang, alert.Base)),
+	}
+	if a.priceAlertsEnabled {
+		lines = append(lines, "", apptelegram.AlertText(lang, "triggered_ask"))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// nextAlertPercent зберігає крок попереднього алерта в межах, де рівень униз ще має сенс.
+func nextAlertPercent(percent float64) float64 {
+	step := math.Abs(percent)
+	if step >= 1 {
+		step = math.Round(step)
+	}
+	return min(step, 50)
+}
+
+// triggeredAlertKeyboard пропонує наступні рівні від ціни спрацювання.
+// Повідомлення важливіше за кнопки, тому помилка читання не затримує доставку.
+func (a *App) triggeredAlertKeyboard(ctx context.Context, job NotificationJob) *tgbotapi.InlineKeyboardMarkup {
+	if !a.priceAlertsEnabled {
+		return nil
+	}
+	dbCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	var symbol string
+	var percent, price float64
+	if err := a.db.QueryRowContext(dbCtx, `SELECT symbol, change_percent, trigger_price FROM price_alerts
+		WHERE id = $1 AND trigger_price IS NOT NULL`, job.PriceAlertID).Scan(&symbol, &percent, &price); err != nil {
+		slog.Warn("price alert is delivered without follow-up buttons", "alert_id", job.PriceAlertID, "error", err)
+		return nil
+	}
+	levels := alertRange(price, nextAlertPercent(percent))
+	if levels.Up <= price || levels.Down >= price {
+		return nil
+	}
+	return apptelegram.AlertTriggeredKeyboard(job.Lang, coinLabel(symbol), percent > 0, levels)
 }
 
 // Кожне спрацювання фіксується окремо: timeout не скасовує вже створені jobs.
@@ -400,9 +538,9 @@ func (a *App) triggerPriceAlert(ctx context.Context, candidate priceAlert, price
 	}
 	text := a.priceAlertTriggeredText(alert, price, fetchedAt)
 	if _, err := tx.ExecContext(ctx, `INSERT INTO notification_jobs
-		(chat_id, language_code, message_text, scheduled_at, next_attempt_at, kind, price_alert_id)
-		VALUES ($1, $2, $3, $4, NOW(), 'price_alert', $5)`,
-		alert.ChatID, alert.Lang, text, fetchedAt, alert.ID); err != nil {
+		(chat_id, language_code, message_text, scheduled_at, next_attempt_at, kind, price_alert_id, card)
+		VALUES ($1, $2, $3, $4, NOW(), 'price_alert', $5, NULLIF($6, '')::jsonb)`,
+		alert.ChatID, alert.Lang, text, fetchedAt, alert.ID, a.triggeredCard(alert, price, fetchedAt).encode()); err != nil {
 		return false, err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM price_alert_crossings WHERE alert_id = $1`, alert.ID); err != nil {

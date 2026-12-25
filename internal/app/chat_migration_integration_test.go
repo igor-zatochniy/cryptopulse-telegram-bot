@@ -143,7 +143,7 @@ func TestIntegrationGroupUpgradeMessageMovesChatData(t *testing.T) {
 	}
 	deliverAllNotificationsForTest(t, a)
 	got := delivered()
-	if len(got) != 2 || !strings.Contains(got[0], "Price alert: BTC") || !strings.Contains(got[1], "Scheduled update") {
+	if len(got) != 2 || !strings.Contains(got[0], "BTC +5%. Reached") || !strings.Contains(got[1], "Scheduled update") {
 		t.Fatalf("delivered %q", got)
 	}
 	for _, message := range got {
@@ -187,6 +187,7 @@ func TestIntegrationReplyErrorMovesUpgradedGroup(t *testing.T) {
 	a := newIntegrationApp(t, db, bot)
 	refresh := orderedCallback(300, oldGroupID, "refresh_price")
 	refresh.CallbackQuery.Message.MessageID = 7
+	refresh.CallbackQuery.Message.Date = 1
 	processOrderedUpdateForTest(t, a, refresh)
 	processOrderedUpdateForTest(t, a, commandUpdateWithID(301, oldGroupID, "/subscribe"))
 
