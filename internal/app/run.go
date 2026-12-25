@@ -82,6 +82,9 @@ func Run(ctx context.Context, cfg config.Config) error {
 		application.startPriceTicker(runCtx)
 	})
 	startTracked(&runtimeWG, func() {
+		application.startDayOpenTicker(runCtx)
+	})
+	startTracked(&runtimeWG, func() {
 		application.startNotificationRetentionCleaner(runCtx)
 	})
 

@@ -19,7 +19,14 @@ import (
 	apptelegram "github.com/igor-zatochniy/cryptopulse-telegram-bot/internal/telegram"
 )
 
-const priceFreshnessLimit = time.Minute
+const (
+	priceFreshnessLimit = time.Minute
+	// Початок 24-годинного вікна й курс гривні рухаються повільно, тому допускають довшу перерву в оновленнях.
+	dayOpenRefreshInterval = time.Minute
+	dayOpenFreshnessLimit  = 10 * time.Minute
+	uahRateFreshnessLimit  = 10 * time.Minute
+	uahRateSymbol          = "USDTUAH"
+)
 
 func (a *App) startPriceTicker(ctx context.Context) {
 	ticker := time.NewTicker(15 * time.Second)
@@ -37,6 +44,68 @@ func (a *App) startPriceTicker(ctx context.Context) {
 			return
 		}
 	}
+}
+
+// Добова зміна оновлюється окремо: її затримка або помилка не впливає на ціни та перевірку алертів.
+func (a *App) startDayOpenTicker(ctx context.Context) {
+	ticker := time.NewTicker(dayOpenRefreshInterval)
+	defer ticker.Stop()
+
+	for {
+		a.fetchAndCacheDayOpens(ctx)
+		select {
+		case <-ticker.C:
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+func (a *App) fetchAndCacheDayOpens(ctx context.Context) {
+	var wg sync.WaitGroup
+	for _, coin := range trackedCoins {
+		wg.Add(1)
+		go func(symbol string) {
+			defer wg.Done()
+			open, err := a.fetchDayOpen(ctx, symbol)
+			if err != nil {
+				if ctx.Err() == nil {
+					appmetrics.BinanceRequestsTotal.WithLabelValues(symbol, "day_open_error").Inc()
+					slog.Warn("failed to fetch 24h opening price", "symbol", symbol, "error", err)
+				}
+				return
+			}
+			a.priceCache.StoreDayOpen(symbol, open, time.Now().UTC())
+		}(coin.Symbol)
+	}
+	wg.Wait()
+}
+
+func (a *App) fetchDayOpen(ctx context.Context, symbol string) (float64, error) {
+	url := fmt.Sprintf("https://api.binance.com/api/v3/ticker/24hr?symbol=%s&type=MINI", symbol)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return 0, err
+	}
+	resp, err := a.httpClient.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return 0, fmt.Errorf("binance returned status %d", resp.StatusCode)
+	}
+	var data struct {
+		Symbol    string `json:"symbol"`
+		OpenPrice string `json:"openPrice"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 102400)).Decode(&data); err != nil {
+		return 0, fmt.Errorf("decode 24h ticker: %w", err)
+	}
+	if data.Symbol != symbol {
+		return 0, fmt.Errorf("24h ticker symbol %q does not match request", data.Symbol)
+	}
+	return parseMarketPrice(data.OpenPrice)
 }
 
 func (a *App) fetchAndCachePrices(ctx context.Context) {
@@ -220,6 +289,7 @@ func (a *App) getFormattedPricesFromCacheAt(lang string, now time.Time) string {
 	var oldestUpdate time.Time
 	hasData := false
 	hasStaleData := false
+	hasAnyChange := false
 
 	for idx, coin := range trackedCoins {
 		entry, ok := a.priceCache.Load(coin.Symbol)
@@ -233,43 +303,15 @@ func (a *App) getFormattedPricesFromCacheAt(lang string, now time.Time) string {
 			oldestUpdate = entry.UpdatedAt
 		}
 
-		emoji := "⚪️"
-		percentChange := 0.0
 		age := priceAge(now, entry.UpdatedAt)
 		stale := entry.UpdatedAt.IsZero() || age > priceFreshnessLimit
+		change, hasChange := a.priceCache.DayChange(coin.Symbol, now)
 		if stale {
 			hasStaleData = true
-			emoji = "⚠️"
+			hasChange = false
 		}
-
-		if entry.Previous > 0 {
-			percentChange = ((entry.Current - entry.Previous) / entry.Previous) * 100
-		}
-
-		if !stale && percentChange > 0.001 {
-			emoji = "🟢"
-		} else if !stale && percentChange < -0.001 {
-			emoji = "🔴"
-		}
-
-		var trendStr string
-		if percentChange > 0 {
-			trendStr = fmt.Sprintf("+%.2f%%", percentChange)
-		} else {
-			trendStr = fmt.Sprintf("%.2f%%", percentChange)
-		}
-
-		if coin.Symbol == "USDTUAH" {
-			results[idx] = fmt.Sprintf(
-				"%s %s: *₴%.2f* (`%s`)",
-				emoji,
-				coin.Label,
-				entry.Current,
-				trendStr,
-			)
-		} else {
-			results[idx] = fmt.Sprintf("%s %s: *$%.2f* (`%s`)", emoji, coin.Label, entry.Current, trendStr)
-		}
+		hasAnyChange = hasAnyChange || hasChange
+		results[idx] = a.formatPriceLine(lang, coin.Symbol, coin.Label, entry.Current, change, hasChange, stale, now)
 	}
 
 	if hasData && !oldestUpdate.IsZero() {
@@ -285,9 +327,55 @@ func (a *App) getFormattedPricesFromCacheAt(lang string, now time.Time) string {
 	if hasStaleData {
 		results = append(results, apptelegram.Text(lang, "stale_data"))
 	}
+	if hasAnyChange {
+		results = append(results, "_"+apptelegram.Text(lang, "dynamics")+"_")
+	}
 
 	a.observePriceAges(now)
 	return strings.Join(results, "\n")
+}
+
+func (a *App) formatPriceLine(
+	lang, symbol, label string,
+	price, change float64,
+	hasChange, stale bool,
+	now time.Time,
+) string {
+	emoji := "⚪️"
+	switch {
+	case stale:
+		emoji = "⚠️"
+	case hasChange && change >= 0.005:
+		emoji = "🟢"
+	case hasChange && change <= -0.005:
+		emoji = "🔴"
+	}
+
+	if symbol == uahRateSymbol {
+		price := apptelegram.FormatUAH(lang, price)
+		if !hasChange {
+			return fmt.Sprintf("%s %s *%s*", emoji, label, price)
+		}
+		return fmt.Sprintf("%s %s *%s* · %s", emoji, label, price, apptelegram.FormatChange(change))
+	}
+
+	parts := []string{fmt.Sprintf("%s %s *%s*", emoji, label, apptelegram.FormatUSD(lang, price))}
+	if rate, ok := a.uahRate(now); ok {
+		parts = append(parts, apptelegram.FormatUAH(lang, price*rate))
+	}
+	if hasChange {
+		parts = append(parts, apptelegram.FormatChange(change))
+	}
+	return strings.Join(parts, " · ")
+}
+
+// uahRate повертає курс USDT до гривні, якщо він достатньо свіжий для перерахунку цін.
+func (a *App) uahRate(now time.Time) (float64, bool) {
+	entry, ok := a.priceCache.Load(uahRateSymbol)
+	if !ok || entry.UpdatedAt.IsZero() || priceAge(now, entry.UpdatedAt) > uahRateFreshnessLimit {
+		return 0, false
+	}
+	return entry.Current, true
 }
 
 func priceAge(now, updatedAt time.Time) time.Duration {

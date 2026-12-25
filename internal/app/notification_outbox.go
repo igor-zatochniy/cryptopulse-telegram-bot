@@ -158,12 +158,7 @@ func (a *App) createCronNotificationJobs(ctx context.Context) (int, error) {
 			apptelegram.Text(due.lang, "alert_hdr"),
 			a.formatScheduledNotificationTime(due.at),
 		)
-		text := fmt.Sprintf(
-			"%s\n\n%s\n\n_%s_",
-			header,
-			pricesTextLocal,
-			apptelegram.Text(due.lang, "dynamics"),
-		)
+		text := fmt.Sprintf("%s\n\n%s", header, pricesTextLocal)
 
 		chatIDs = append(chatIDs, due.chatID)
 		languages = append(languages, due.lang)
@@ -358,6 +353,11 @@ func (a *App) processNotificationJob(ctx context.Context, job NotificationJob) {
 		return
 	}
 
+	keyboard := apptelegram.RefreshKeyboard(job.Lang)
+	if job.Kind == notificationPriceAlert {
+		keyboard = a.triggeredAlertKeyboard(ctx, job)
+	}
+
 	claimCtx, claimCancel := context.WithTimeout(ctx, workers.NotificationClaimValidationTimeout)
 	err = a.ensureNotificationJobClaimCurrent(claimCtx, job)
 	claimCancel()
@@ -373,8 +373,8 @@ func (a *App) processNotificationJob(ctx context.Context, job NotificationJob) {
 
 	msg := tgbotapi.NewMessage(job.ChatID, notificationMessageForDelivery(job, time.Now().UTC()))
 	msg.ParseMode = "Markdown"
-	if job.Kind != notificationPriceAlert {
-		msg.ReplyMarkup = apptelegram.RefreshKeyboard(job.Lang)
+	if keyboard != nil {
+		msg.ReplyMarkup = keyboard
 	}
 
 	sentMessage, err := a.bot.Send(msg)

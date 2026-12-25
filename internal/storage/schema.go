@@ -27,6 +27,7 @@ func VerifySchema(ctx context.Context, db *sql.DB) error {
 		priceAlertsTable              bool
 		priceAlertJobsIndex           bool
 		priceAlertCrossingsTable      bool
+		priceAlertTargetIndex         bool
 		telegramMutationVersionsTable bool
 		telegramUpdateStreamTable     bool
 		updateEpochColumn             bool
@@ -41,6 +42,7 @@ func VerifySchema(ctx context.Context, db *sql.DB) error {
 		to_regclass('public.price_alerts') IS NOT NULL,
 		to_regclass('public.notification_jobs_one_per_price_alert') IS NOT NULL,
 		to_regclass('public.price_alert_crossings') IS NOT NULL,
+		to_regclass('public.price_alerts_one_active_target') IS NOT NULL,
 		to_regclass('public.telegram_mutation_versions') IS NOT NULL,
 		to_regclass('public.telegram_update_stream') IS NOT NULL,
 		EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public'
@@ -87,6 +89,7 @@ func VerifySchema(ctx context.Context, db *sql.DB) error {
 		&priceAlertsTable,
 		&priceAlertJobsIndex,
 		&priceAlertCrossingsTable,
+		&priceAlertTargetIndex,
 		&telegramMutationVersionsTable,
 		&telegramUpdateStreamTable,
 		&updateEpochColumn,
@@ -111,6 +114,7 @@ func VerifySchema(ctx context.Context, db *sql.DB) error {
 		{"table telegram_replies", telegramRepliesTable},
 		{"table price_alerts", priceAlertsTable},
 		{"table price_alert_crossings", priceAlertCrossingsTable},
+		{"index price_alerts_one_active_target", priceAlertTargetIndex},
 		{"table telegram_mutation_versions", telegramMutationVersionsTable},
 		{"table telegram_update_stream", telegramUpdateStreamTable},
 		{"column telegram_updates.stream_epoch", updateEpochColumn},

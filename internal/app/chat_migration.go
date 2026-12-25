@@ -94,7 +94,7 @@ func migrateTelegramChat(ctx context.Context, tx databaseExecutor, oldChatID, ne
 			WHERE moved.chat_id = $1 AND moved.status = 'active' AND EXISTS (
 				SELECT 1 FROM price_alerts AS current
 				WHERE current.chat_id = $2 AND current.status = 'active'
-				AND current.symbol = moved.symbol AND current.change_percent = moved.change_percent
+				AND current.symbol = moved.symbol AND current.target_price = moved.target_price
 			)`},
 		{"price alerts", `UPDATE price_alerts SET chat_id = $2 WHERE chat_id = $1`},
 		// last_sent не змінено, тому наступний cron створить планове сповіщення вже для нового ID.

@@ -2,56 +2,129 @@ package telegram
 
 import (
 	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 )
 
+// AlertCoins — монети, для яких доступні цінові алерти.
+var AlertCoins = []string{"BTC", "ETH", "SOL", "BNB"}
+
+const (
+	AlertHomeCallback = "alerts_home"
+	AlertListCallback = "alerts_list"
+	AlertCoinPrefix   = "alerts_coin_"
+	AlertSetPrefix    = "alerts_set_"
+	AlertBothPrefix   = "alerts_both_"
+	AlertUndoPrefix   = "alerts_undo_"
+	AlertDeletePrefix = "alerts_del_"
+
+	// Ці кнопки є лише в повідомленнях, надісланих попередніми версіями бота.
+	AlertMenuCallback     = "alerts_menu"
+	AlertAddPercentPrefix = "alerts_add_"
+)
+
+var callbackPricePattern = regexp.MustCompile(`^[0-9]{1,9}(\.[0-9]{1,4})?$`)
+
 var alertMessages = map[string]map[string]string{
 	"ua": {
-		"menu": "*Цінові алерти*\nОберіть монету. Відсоток рахується від ціни під час створення. Алерт одноразовий.\nВласний відсоток: `/alerts BTC +7.5` або `/alerts ETH -12`.",
-		"coin": "*%s: оберіть зміну ціни*",
-		"up":   "Зростання на %s%%", "down": "Падіння на %s%%",
-		"list": "Алерти чату", "back": "Монети", "cancel": "Скасувати #%d",
-		"created":           "*Алерт #%d створено: %s %+.2f%%*\nБазова ціна: %.8g USDT\nПоріг: %.8g USDT\nДані: %s (Київ).\nПоріг фіксований; перевірка за отриманими котируваннями, не за кожною біржовою угодою.",
-		"triggered_message": "*Ціновий алерт: %s %+.2f%%*\nБазова ціна: %.8g USDT\nПоріг: %.8g USDT\nЦіна при спрацюванні: %.8g USDT\nДані: %s (Київ).\nАлерт одноразовий. Новий: /alerts",
-		"invalid":           "Формат: `/alerts BTC +7.5`. Монети: BTC, ETH, SOL, BNB. Зростання: 0.01–1000%; падіння: 0.01–99.99%. До двох знаків після крапки.",
-		"stale":             "Немає свіжої коректної ціни. Алерт не створено; спробуйте після оновлення котирувань.",
-		"limit":             "Ліміт: 10 активних алертів або повідомлень, що очікують доставки. Скасуйте зайві через /alerts.",
-		"duplicate":         "Такий активний алерт уже існує, або цю команду вже оброблено.",
-		"disabled":          "Створення та перевірку нових алертів вимкнено. Раніше створені повідомлення можуть ще доставлятися; їх можна скасувати у списку.",
-		"empty":             "Алертів немає.", "canceled": "Алерт скасовано.", "not_found": "Активного алерта в цьому чаті немає. Уже надіслане повідомлення не відкликається.",
+		"menu":        "За яким рівнем стежити?",
+		"menu_now":    "%s зараз %s",
+		"menu_custom": "Свій відсоток: `/alerts BTC +7.5`",
+
+		"btn_up": "Коли виросте до %s", "btn_down": "Коли впаде до %s",
+		"btn_both": "Про обидва", "btn_other": "Інша монета", "btn_also": "Напиши й про %s",
+		"btn_next": "Далі %s", "btn_pullback": "Відкат %s", "btn_rebound": "Відскок %s",
+		"btn_cancel": "Скасувати", "btn_cancel_both": "Скасувати обидва", "btn_pick": "Обрати рівень",
+		"list": "Усі алерти", "back": "Назад", "cancel": "Скасувати #%d",
+
+		"done":       "Готово. Графіки можна закрити",
+		"watch_up":   "Напишу, коли %s дійде до *%s*.",
+		"watch_down": "Напишу, коли %s впаде до *%s*.",
+		"watch_both": "Напишу, коли %s дійде до *%s* або впаде до *%s*.",
+		"watch_now":  "Зараз %s. Перевіряю кожні 15 секунд.",
+		"ask_up":     "А якщо ціна піде вгору?", "ask_down": "А якщо ціна піде вниз?",
+
+		"triggered_up": "%s %s. Дійшов до %s", "triggered_down": "%s %s. Опустився до %s",
+		"triggered_price": "Ціна на %s (Київ): *%s*", "triggered_uah": ", це %s",
+		"triggered_base": "Коли алерт ставили, було %s.", "triggered_ask": "Стежити далі?",
+
+		"passed":    "%s уже %s: рівень %s пройдено. Обери новий.",
+		"undone":    "Скасовано. За цим рівнем більше не стежу.",
+		"invalid":   "Формат: `/alerts BTC +7.5`. Монети: BTC, ETH, SOL, BNB. Зростання: 0.01–1000%; падіння: 0.01–99.99%. До двох знаків після крапки.",
+		"stale":     "Зараз немає свіжої ціни, тому алерт не створено. Спробуй ще раз за кілька секунд.",
+		"limit":     "Ліміт: 10 активних алертів або повідомлень, що очікують доставки. Скасуй зайві у списку.",
+		"duplicate": "Такий алерт уже працює.",
+		"disabled":  "Нові алерти зараз вимкнено. Раніше створені повідомлення можуть ще доставлятися; їх можна скасувати у списку.",
+		"empty":     "Алертів немає.", "canceled": "Алерт скасовано.", "not_found": "Такого активного алерта в цьому чаті немає. Уже надіслане повідомлення не відкликається.",
 		"independent": "Цінові алерти незалежні від регулярної розсилки. Перегляд і скасування: /alerts.",
 		"active":      "активний", "triggered": "спрацював", "pending": "очікує доставки", "sending": "доставляється", "sent": "доставлено", "failed": "не доставлено", "canceled_state": "скасовано",
 	},
 	"en": {
-		"menu": "*Price alerts*\nChoose a coin. The percentage is relative to the price when the alert is created. Each alert fires once.\nCustom percentage: `/alerts BTC +7.5` or `/alerts ETH -12`.",
-		"coin": "*%s: choose a price change*",
-		"up":   "Rise by %s%%", "down": "Fall by %s%%",
-		"list": "Chat alerts", "back": "Coins", "cancel": "Cancel #%d",
-		"created":           "*Alert #%d created: %s %+.2f%%*\nBase price: %.8g USDT\nTarget: %.8g USDT\nData: %s (Kyiv).\nThe target is fixed; checks use sampled quotes, not every exchange trade.",
-		"triggered_message": "*Price alert: %s %+.2f%%*\nBase price: %.8g USDT\nTarget: %.8g USDT\nPrice at trigger: %.8g USDT\nData: %s (Kyiv).\nThis is a one-shot alert. New alert: /alerts",
-		"invalid":           "Format: `/alerts BTC +7.5`. Coins: BTC, ETH, SOL, BNB. Rise: 0.01–1000%; fall: 0.01–99.99%. Up to two decimal places.",
-		"stale":             "No fresh valid price is available. Alert not created; try again after quotes update.",
-		"limit":             "Limit: 10 active alerts or queued deliveries. Cancel unwanted alerts with /alerts.",
-		"duplicate":         "This active alert already exists, or this command has already been processed.",
-		"disabled":          "New alert creation and evaluation are disabled. Previously queued messages may still be delivered; you can cancel them in the list.",
-		"empty":             "No alerts.", "canceled": "Alert canceled.", "not_found": "No active alert in this chat. Messages already sent cannot be recalled.",
+		"menu":        "Which level should I watch?",
+		"menu_now":    "%s is at %s now",
+		"menu_custom": "Your own percentage: `/alerts BTC +7.5`",
+
+		"btn_up": "When it rises to %s", "btn_down": "When it falls to %s",
+		"btn_both": "Tell me about both", "btn_other": "Another coin", "btn_also": "Also tell me at %s",
+		"btn_next": "Next %s", "btn_pullback": "Pullback %s", "btn_rebound": "Rebound %s",
+		"btn_cancel": "Cancel", "btn_cancel_both": "Cancel both", "btn_pick": "Pick a level",
+		"list": "All alerts", "back": "Back", "cancel": "Cancel #%d",
+
+		"done":       "Done. You can close the charts",
+		"watch_up":   "I'll message you when %s reaches *%s*.",
+		"watch_down": "I'll message you when %s falls to *%s*.",
+		"watch_both": "I'll message you when %s reaches *%s* or falls to *%s*.",
+		"watch_now":  "Now %s. I check every 15 seconds.",
+		"ask_up":     "And if the price goes up?", "ask_down": "And if the price goes down?",
+
+		"triggered_up": "%s %s. Reached %s", "triggered_down": "%s %s. Fell to %s",
+		"triggered_price": "Price at %s (Kyiv): *%s*", "triggered_uah": ", that is %s",
+		"triggered_base": "It was %s when the alert was set.", "triggered_ask": "Keep watching?",
+
+		"passed":    "%s is already at %s: the %s level is behind. Pick a new one.",
+		"undone":    "Canceled. I no longer watch this level.",
+		"invalid":   "Format: `/alerts BTC +7.5`. Coins: BTC, ETH, SOL, BNB. Rise: 0.01–1000%; fall: 0.01–99.99%. Up to two decimal places.",
+		"stale":     "There is no fresh price right now, so the alert was not created. Try again in a few seconds.",
+		"limit":     "Limit: 10 active alerts or queued deliveries. Cancel the ones you don't need in the list.",
+		"duplicate": "This alert is already on.",
+		"disabled":  "New alerts are turned off right now. Previously queued messages may still be delivered; you can cancel them in the list.",
+		"empty":     "No alerts.", "canceled": "Alert canceled.", "not_found": "There is no such active alert in this chat. Messages already sent cannot be recalled.",
 		"independent": "Price alerts are independent of regular updates. View and cancel them with /alerts.",
 		"active":      "active", "triggered": "triggered", "pending": "awaiting delivery", "sending": "sending", "sent": "delivered", "failed": "delivery failed", "canceled_state": "canceled",
 	},
 	"ru": {
-		"menu": "*Ценовые алерты*\nВыберите монету. Процент считается от цены при создании. Алерт одноразовый.\nСвой процент: `/alerts BTC +7.5` или `/alerts ETH -12`.",
-		"coin": "*%s: выберите изменение цены*",
-		"up":   "Рост на %s%%", "down": "Падение на %s%%",
-		"list": "Алерты чата", "back": "Монеты", "cancel": "Отменить #%d",
-		"created":           "*Алерт #%d создан: %s %+.2f%%*\nБазовая цена: %.8g USDT\nПорог: %.8g USDT\nДанные: %s (Киев).\nПорог фиксирован; проверка по полученным котировкам, не по каждой биржевой сделке.",
-		"triggered_message": "*Ценовой алерт: %s %+.2f%%*\nБазовая цена: %.8g USDT\nПорог: %.8g USDT\nЦена при срабатывании: %.8g USDT\nДанные: %s (Киев).\nАлерт одноразовый. Новый: /alerts",
-		"invalid":           "Формат: `/alerts BTC +7.5`. Монеты: BTC, ETH, SOL, BNB. Рост: 0.01–1000%; падение: 0.01–99.99%. До двух знаков после точки.",
-		"stale":             "Нет свежей корректной цены. Алерт не создан; попробуйте после обновления котировок.",
-		"limit":             "Лимит: 10 активных алертов или сообщений в очереди. Отмените лишние через /alerts.",
-		"duplicate":         "Такой активный алерт уже существует, или эта команда уже обработана.",
-		"disabled":          "Создание и проверка новых алертов выключены. Сообщения из очереди могут ещё доставляться; их можно отменить в списке.",
-		"empty":             "Алертов нет.", "canceled": "Алерт отменён.", "not_found": "Активного алерта в этом чате нет. Уже отправленное сообщение не отзывается.",
+		"menu":        "За каким уровнем следить?",
+		"menu_now":    "%s сейчас %s",
+		"menu_custom": "Свой процент: `/alerts BTC +7.5`",
+
+		"btn_up": "Когда вырастет до %s", "btn_down": "Когда упадёт до %s",
+		"btn_both": "Про оба", "btn_other": "Другая монета", "btn_also": "Напиши и про %s",
+		"btn_next": "Дальше %s", "btn_pullback": "Откат %s", "btn_rebound": "Отскок %s",
+		"btn_cancel": "Отменить", "btn_cancel_both": "Отменить оба", "btn_pick": "Выбрать уровень",
+		"list": "Все алерты", "back": "Назад", "cancel": "Отменить #%d",
+
+		"done":       "Готово. Графики можно закрыть",
+		"watch_up":   "Напишу, когда %s дойдёт до *%s*.",
+		"watch_down": "Напишу, когда %s упадёт до *%s*.",
+		"watch_both": "Напишу, когда %s дойдёт до *%s* или упадёт до *%s*.",
+		"watch_now":  "Сейчас %s. Проверяю каждые 15 секунд.",
+		"ask_up":     "А если цена пойдёт вверх?", "ask_down": "А если цена пойдёт вниз?",
+
+		"triggered_up": "%s %s. Дошёл до %s", "triggered_down": "%s %s. Опустился до %s",
+		"triggered_price": "Цена на %s (Киев): *%s*", "triggered_uah": ", это %s",
+		"triggered_base": "Когда алерт ставили, было %s.", "triggered_ask": "Следить дальше?",
+
+		"passed":    "%s уже %s: уровень %s пройден. Выбери новый.",
+		"undone":    "Отменено. За этим уровнем больше не слежу.",
+		"invalid":   "Формат: `/alerts BTC +7.5`. Монеты: BTC, ETH, SOL, BNB. Рост: 0.01–1000%; падение: 0.01–99.99%. До двух знаков после точки.",
+		"stale":     "Сейчас нет свежей цены, поэтому алерт не создан. Попробуй ещё раз через несколько секунд.",
+		"limit":     "Лимит: 10 активных алертов или сообщений в очереди. Отмени лишние в списке.",
+		"duplicate": "Такой алерт уже работает.",
+		"disabled":  "Новые алерты сейчас выключены. Сообщения из очереди могут ещё доставляться; их можно отменить в списке.",
+		"empty":     "Алертов нет.", "canceled": "Алерт отменён.", "not_found": "Такого активного алерта в этом чате нет. Уже отправленное сообщение не отзывается.",
 		"independent": "Ценовые алерты независимы от регулярной рассылки. Просмотр и отмена: /alerts.",
 		"active":      "активный", "triggered": "сработал", "pending": "ожидает доставки", "sending": "доставляется", "sent": "доставлено", "failed": "не доставлено", "canceled_state": "отменён",
 	},
@@ -64,22 +137,188 @@ func AlertText(lang, key string) string {
 	return alertMessages["ua"][key]
 }
 
-func AlertsKeyboard(lang string) tgbotapi.InlineKeyboardMarkup {
-	return tgbotapi.NewInlineKeyboardMarkup(
-		tgbotapi.NewInlineKeyboardRow(tgbotapi.NewInlineKeyboardButtonData("BTC", "alerts_coin_BTC"), tgbotapi.NewInlineKeyboardButtonData("ETH", "alerts_coin_ETH")),
-		tgbotapi.NewInlineKeyboardRow(tgbotapi.NewInlineKeyboardButtonData("SOL", "alerts_coin_SOL"), tgbotapi.NewInlineKeyboardButtonData("BNB", "alerts_coin_BNB")),
-		tgbotapi.NewInlineKeyboardRow(tgbotapi.NewInlineKeyboardButtonData(AlertText(lang, "list"), "alerts_list")),
-	)
+// AlertRange — пара рівнів по обидва боки від поточної ціни.
+type AlertRange struct {
+	Percent float64
+	Up      float64
+	Down    float64
 }
 
-func AlertPercentKeyboard(lang, coin string) tgbotapi.InlineKeyboardMarkup {
-	var rows [][]tgbotapi.InlineKeyboardButton
-	for _, percent := range []string{"5", "10", "20"} {
+// Ціна передається в callback, тому алерт ставиться рівно на число з кнопки.
+func alertTargetsCallback(prefix, coin string, first, second float64) string {
+	return prefix + coin + "_" +
+		strconv.FormatFloat(first, 'f', -1, 64) + "_" +
+		strconv.FormatFloat(second, 'f', -1, 64)
+}
+
+// AlertSetCallback ставить алерт на target; pair — рівень з іншого боку ціни, який бот запропонує наступним.
+func AlertSetCallback(coin string, target, pair float64) string {
+	return alertTargetsCallback(AlertSetPrefix, coin, target, pair)
+}
+
+// AlertBothCallback ставить алерти на обидва рівні одним натисканням.
+func AlertBothCallback(coin string, up, down float64) string {
+	return alertTargetsCallback(AlertBothPrefix, coin, up, down)
+}
+
+// ParseAlertTargets розбирає дані кнопок AlertSetCallback і AlertBothCallback.
+func ParseAlertTargets(data, prefix string) (coin string, first, second float64, ok bool) {
+	parts := strings.Split(strings.TrimPrefix(data, prefix), "_")
+	if !strings.HasPrefix(data, prefix) || len(parts) != 3 ||
+		!callbackPricePattern.MatchString(parts[1]) || !callbackPricePattern.MatchString(parts[2]) {
+		return "", 0, 0, false
+	}
+	first, firstErr := strconv.ParseFloat(parts[1], 64)
+	second, secondErr := strconv.ParseFloat(parts[2], 64)
+	if firstErr != nil || secondErr != nil || first <= 0 || second <= 0 || first == second {
+		return "", 0, 0, false
+	}
+	return parts[0], first, second, true
+}
+
+// AlertUndoCallback скасовує щойно створені алерти.
+func AlertUndoCallback(coin string, ids []int64) string {
+	data := AlertUndoPrefix + coin
+	for _, id := range ids {
+		data += "_" + strconv.FormatInt(id, 10)
+	}
+	return data
+}
+
+// ParseAlertUndo розбирає дані кнопки AlertUndoCallback.
+func ParseAlertUndo(data string) (coin string, ids []int64, ok bool) {
+	parts := strings.Split(strings.TrimPrefix(data, AlertUndoPrefix), "_")
+	if !strings.HasPrefix(data, AlertUndoPrefix) || len(parts) < 2 || len(parts) > 3 {
+		return "", nil, false
+	}
+	for _, raw := range parts[1:] {
+		id, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || id <= 0 {
+			return "", nil, false
+		}
+		ids = append(ids, id)
+	}
+	return parts[0], ids, true
+}
+
+func alertButton(lang, key string, rising bool, price float64, data string) tgbotapi.InlineKeyboardButton {
+	label := alertArrow(rising) + " " + fmt.Sprintf(AlertText(lang, key), FormatUSD(lang, price))
+	return tgbotapi.NewInlineKeyboardButtonData(label, data)
+}
+
+func alertListButton(lang string) tgbotapi.InlineKeyboardButton {
+	return tgbotapi.NewInlineKeyboardButtonData(AlertText(lang, "list"), AlertListCallback)
+}
+
+// StartAlertKeyboard — перший екран: алерт одним натисканням.
+func StartAlertKeyboard(lang, coin string, levels AlertRange) *tgbotapi.InlineKeyboardMarkup {
+	keyboard := tgbotapi.NewInlineKeyboardMarkup(
+		tgbotapi.NewInlineKeyboardRow(alertButton(lang, "btn_up", true, levels.Up, AlertSetCallback(coin, levels.Up, levels.Down))),
+		tgbotapi.NewInlineKeyboardRow(alertButton(lang, "btn_down", false, levels.Down, AlertSetCallback(coin, levels.Down, levels.Up))),
+		tgbotapi.NewInlineKeyboardRow(
+			tgbotapi.NewInlineKeyboardButtonData(AlertText(lang, "btn_both"), AlertBothCallback(coin, levels.Up, levels.Down)),
+			tgbotapi.NewInlineKeyboardButtonData(AlertText(lang, "btn_other"), AlertCoinPrefix+coin),
+		),
+	)
+	return &keyboard
+}
+
+// AlertLevelsKeyboard — вибір монети й рівня на одному екрані.
+func AlertLevelsKeyboard(lang, coin string, ranges []AlertRange) *tgbotapi.InlineKeyboardMarkup {
+	coins := make([]tgbotapi.InlineKeyboardButton, 0, len(AlertCoins))
+	for _, name := range AlertCoins {
+		label := name
+		if name == coin {
+			label = "• " + name
+		}
+		coins = append(coins, tgbotapi.NewInlineKeyboardButtonData(label, AlertCoinPrefix+name))
+	}
+	rows := [][]tgbotapi.InlineKeyboardButton{coins}
+	for _, levels := range ranges {
+		label := func(rising bool, price float64) string {
+			return fmt.Sprintf("%s %s%% · %s", alertArrow(rising), trimPercent(levels.Percent), FormatUSD(lang, price))
+		}
 		rows = append(rows, tgbotapi.NewInlineKeyboardRow(
-			tgbotapi.NewInlineKeyboardButtonData(fmt.Sprintf(AlertText(lang, "up"), percent), "alerts_add_"+coin+"_+"+percent),
-			tgbotapi.NewInlineKeyboardButtonData(fmt.Sprintf(AlertText(lang, "down"), percent), "alerts_add_"+coin+"_-"+percent),
+			tgbotapi.NewInlineKeyboardButtonData(label(true, levels.Up), AlertSetCallback(coin, levels.Up, levels.Down)),
+			tgbotapi.NewInlineKeyboardButtonData(label(false, levels.Down), AlertSetCallback(coin, levels.Down, levels.Up)),
 		))
 	}
-	rows = append(rows, tgbotapi.NewInlineKeyboardRow(tgbotapi.NewInlineKeyboardButtonData(AlertText(lang, "back"), "alerts_menu")))
-	return tgbotapi.NewInlineKeyboardMarkup(rows...)
+	rows = append(rows, tgbotapi.NewInlineKeyboardRow(
+		alertListButton(lang),
+		tgbotapi.NewInlineKeyboardButtonData(AlertText(lang, "back"), AlertHomeCallback),
+	))
+	keyboard := tgbotapi.NewInlineKeyboardMarkup(rows...)
+	return &keyboard
+}
+
+// AlertCreatedKeyboard — дії після створення. Якщо created і pair задані, пропонує рівень з іншого боку ціни.
+func AlertCreatedKeyboard(lang, coin string, ids []int64, created, pair float64) *tgbotapi.InlineKeyboardMarkup {
+	var rows [][]tgbotapi.InlineKeyboardButton
+	if created > 0 && pair > 0 {
+		rising := pair > created
+		rows = append(rows, tgbotapi.NewInlineKeyboardRow(
+			alertButton(lang, "btn_also", rising, pair, AlertBothCallback(coin, max(created, pair), min(created, pair)))))
+	}
+	cancel := "btn_cancel"
+	if len(ids) > 1 {
+		cancel = "btn_cancel_both"
+	}
+	rows = append(rows,
+		tgbotapi.NewInlineKeyboardRow(
+			tgbotapi.NewInlineKeyboardButtonData(AlertText(lang, cancel), AlertUndoCallback(coin, ids)),
+			tgbotapi.NewInlineKeyboardButtonData(AlertText(lang, "btn_other"), AlertCoinPrefix+coin),
+		),
+		tgbotapi.NewInlineKeyboardRow(alertListButton(lang)),
+	)
+	keyboard := tgbotapi.NewInlineKeyboardMarkup(rows...)
+	return &keyboard
+}
+
+// AlertTriggeredKeyboard — продовження після спрацювання: той самий рух далі або розворот.
+func AlertTriggeredKeyboard(lang, coin string, rising bool, levels AlertRange) *tgbotapi.InlineKeyboardMarkup {
+	up := AlertSetCallback(coin, levels.Up, levels.Down)
+	down := AlertSetCallback(coin, levels.Down, levels.Up)
+	row := tgbotapi.NewInlineKeyboardRow(
+		alertButton(lang, "btn_next", true, levels.Up, up),
+		alertButton(lang, "btn_pullback", false, levels.Down, down),
+	)
+	if !rising {
+		row = tgbotapi.NewInlineKeyboardRow(
+			alertButton(lang, "btn_next", false, levels.Down, down),
+			alertButton(lang, "btn_rebound", true, levels.Up, up),
+		)
+	}
+	keyboard := tgbotapi.NewInlineKeyboardMarkup(row)
+	return &keyboard
+}
+
+// AlertCanceledKeyboard — вихід зі скасованого алерта до нового вибору.
+func AlertCanceledKeyboard(lang, coin string) *tgbotapi.InlineKeyboardMarkup {
+	keyboard := tgbotapi.NewInlineKeyboardMarkup(tgbotapi.NewInlineKeyboardRow(
+		tgbotapi.NewInlineKeyboardButtonData(AlertText(lang, "btn_pick"), AlertCoinPrefix+coin),
+		alertListButton(lang),
+	))
+	return &keyboard
+}
+
+// AlertListKeyboard — лише перехід до списку: для вимкнених алертів і перевищеного ліміту.
+func AlertListKeyboard(lang string) *tgbotapi.InlineKeyboardMarkup {
+	keyboard := tgbotapi.NewInlineKeyboardMarkup(tgbotapi.NewInlineKeyboardRow(alertListButton(lang)))
+	return &keyboard
+}
+
+// AlertHomeKeyboard повторює перший екран, коли на ньому ще не було цін.
+func AlertHomeKeyboard(lang string) *tgbotapi.InlineKeyboardMarkup {
+	keyboard := tgbotapi.NewInlineKeyboardMarkup(tgbotapi.NewInlineKeyboardRow(
+		tgbotapi.NewInlineKeyboardButtonData(Text(lang, "btn_upd"), AlertHomeCallback),
+	))
+	return &keyboard
+}
+
+// AlertRetryKeyboard повторює показ рівнів зі свіжою ціною.
+func AlertRetryKeyboard(lang, coin string) *tgbotapi.InlineKeyboardMarkup {
+	keyboard := tgbotapi.NewInlineKeyboardMarkup(tgbotapi.NewInlineKeyboardRow(
+		tgbotapi.NewInlineKeyboardButtonData(Text(lang, "btn_upd"), AlertCoinPrefix+coin),
+	))
+	return &keyboard
 }
