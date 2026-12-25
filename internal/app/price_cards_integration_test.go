@@ -116,7 +116,17 @@ func TestIntegrationCardFollowsTheWholeAlertFlow(t *testing.T) {
 	tapPhotoForTest(t, a, 3, 900, "alerts_set_BTC_65388_59160")
 	step("created", "editMessageMedia", "Готово. Графіки можна закрити", "alerts_undo_BTC_1", true)
 	tapPhotoForTest(t, a, 4, 900, "alerts_list")
-	step("list is a separate message", "sendMessage", "Усі алерти", "alerts_del_1", false)
+	step("my alerts", "editMessageMedia", `*До рівня BTC ще 5%*\n1 з 10 алертів`, "alerts_del_1", true)
+	tapPhotoForTest(t, a, 40, 900, "alerts_del_1")
+	step("removed", "editMessageMedia", "BTC прибрано. Можна повернути", "alerts_back_1", true)
+	tapPhotoForTest(t, a, 41, 900, "alerts_back_1")
+	step("restored", "editMessageMedia", "BTC повернуто. Стежу далі", "alerts_del_1", true)
+	// Без свіжої ціни відстань невідома: список надходить текстом, а чужа картка не змінюється.
+	entry, _ := a.priceCache.Load("BTCUSDT")
+	a.priceCache.StoreAt("BTCUSDT", entry.Current, entry.UpdatedAt.Add(-2*time.Minute))
+	tapPhotoForTest(t, a, 42, 900, "alerts_list")
+	step("stale list is a separate message", "sendMessage", "*Мої алерти*", "alerts_del_1", false)
+	a.priceCache.StoreAt("BTCUSDT", entry.Current, entry.UpdatedAt)
 	tapPhotoForTest(t, a, 5, 900, "alerts_undo_BTC_1")
 	step("undo", "editMessageMedia", "Скасовано", "alerts_set_BTC_65388_59160", true)
 	tapPhotoForTest(t, a, 6, 900, "alerts_unknown")
@@ -131,6 +141,17 @@ func TestIntegrationCardFollowsTheWholeAlertFlow(t *testing.T) {
 	step("cards disabled", "editMessageCaption", "BTC зараз $62 274", "alerts_both_BTC", false)
 	processOrderedUpdateForTest(t, a, commandUpdateWithID(9, 900, "/start"))
 	step("cards disabled for new messages", "sendMessage", "BTC зараз $62 274", "alerts_both_BTC", false)
+}
+
+func TestIntegrationEmptyAlertsOfferTheFirstOne(t *testing.T) {
+	a, _, telegram := newCardApp(t)
+	processOrderedUpdateForTest(t, a, commandUpdateWithID(50, 905, "/alerts"))
+	deliverAllRepliesForTest(t, a)
+	calls := telegram.take()
+	if len(calls) != 1 || calls[0].method != "sendPhoto" || !strings.HasPrefix(calls[0].text, "*Поки що жодного алерта*") ||
+		!strings.Contains(calls[0].text, "Написати, коли BTC зрушить на 5%?") || !strings.Contains(calls[0].markup, "alerts_set_BTC_65388_59160") {
+		t.Fatalf("empty alerts: %+v", calls)
+	}
 }
 
 func TestIntegrationRejectedCardIsDeliveredAsText(t *testing.T) {

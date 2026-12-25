@@ -32,16 +32,15 @@ type priceObservation struct {
 }
 
 type priceAlert struct {
-	ID       int64
-	ChatID   int64
-	Symbol   string
-	Lang     string
-	Percent  float64
-	Base     float64
-	BaseAt   time.Time
-	Target   float64
-	Status   string
-	Delivery string
+	ID      int64
+	ChatID  int64
+	Symbol  string
+	Lang    string
+	Percent float64
+	Base    float64
+	BaseAt  time.Time
+	Target  float64
+	Status  string
 }
 
 type priceAlertCrossing struct {
@@ -208,12 +207,15 @@ func (a *App) createPriceAlertsAtLevels(ctx context.Context, db databaseExecutor
 	return alerts, "", nil
 }
 
-func (a *App) listPriceAlerts(ctx context.Context, db databaseExecutor, chatID int64) ([]priceAlert, error) {
-	rows, err := db.QueryContext(ctx, `SELECT pa.id, pa.symbol, pa.change_percent, pa.base_price,
-		pa.target_price, pa.status, COALESCE(nj.status, '')
+// listPriceAlerts повертає алерти, які займають місце в ліміті чату, і скасований removedID, якщо його ще можна повернути.
+func (a *App) listPriceAlerts(ctx context.Context, db databaseExecutor, chatID, removedID int64) ([]priceAlert, error) {
+	rows, err := db.QueryContext(ctx, `SELECT pa.id, pa.symbol, pa.change_percent, pa.base_price, pa.target_price, pa.status
 		FROM price_alerts AS pa LEFT JOIN notification_jobs AS nj ON nj.price_alert_id = pa.id
-		WHERE pa.chat_id = $1 AND pa.status <> 'canceled' ORDER BY
-		(pa.status = 'active' OR nj.status IN ('pending', 'sending')) DESC NULLS LAST, pa.id DESC LIMIT 20`, chatID)
+		WHERE pa.chat_id = $1 AND (pa.status = 'active' OR nj.status IN ('pending', 'sending')
+			OR (pa.id = $2 AND pa.status = 'canceled' AND nj.id IS NULL AND NOT EXISTS (
+				SELECT 1 FROM price_alerts AS same WHERE same.chat_id = pa.chat_id AND same.symbol = pa.symbol
+				AND same.target_price = pa.target_price AND same.status = 'active')))
+		ORDER BY pa.id`, chatID, removedID)
 	if err != nil {
 		return nil, err
 	}
@@ -221,12 +223,57 @@ func (a *App) listPriceAlerts(ctx context.Context, db databaseExecutor, chatID i
 	var alerts []priceAlert
 	for rows.Next() {
 		var alert priceAlert
-		if err := rows.Scan(&alert.ID, &alert.Symbol, &alert.Percent, &alert.Base, &alert.Target, &alert.Status, &alert.Delivery); err != nil {
+		if err := rows.Scan(&alert.ID, &alert.Symbol, &alert.Percent, &alert.Base, &alert.Target, &alert.Status); err != nil {
 			return nil, err
 		}
 		alerts = append(alerts, alert)
 	}
 	return alerts, rows.Err()
+}
+
+// restorePriceAlert знову вмикає скасований алерт із тим самим рівнем і базою. Час створення оновлюється,
+// а збережений перетин видаляється: ціни, які пройшли повз скасований алерт, не мають його запускати.
+func (a *App) restorePriceAlert(ctx context.Context, db databaseExecutor, chatID, id int64) (priceAlert, string, error) {
+	alert := priceAlert{ID: id, ChatID: chatID}
+	err := db.QueryRowContext(ctx, `SELECT symbol, change_percent, target_price, status FROM price_alerts AS pa
+		WHERE id = $1 AND chat_id = $2 AND NOT EXISTS (SELECT 1 FROM notification_jobs WHERE price_alert_id = pa.id)`,
+		id, chatID).Scan(&alert.Symbol, &alert.Percent, &alert.Target, &alert.Status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return priceAlert{}, "not_found", nil
+	}
+	if err != nil || alert.Status == "active" {
+		return alert, "", err
+	}
+	entry, count, problem, err := a.priceAlertBase(ctx, db, chatID, alert.Symbol)
+	if err != nil || problem != "" {
+		return alert, problem, err
+	}
+	if alert.Target == entry.Current || (alert.Target > entry.Current) != (alert.Percent > 0) {
+		return alert, "passed", nil
+	}
+	if count >= maxActivePriceAlerts {
+		return alert, "limit", nil
+	}
+	if _, err := db.ExecContext(ctx, `DELETE FROM price_alert_crossings WHERE alert_id = $1`, id); err != nil {
+		return priceAlert{}, "", err
+	}
+	// Такий самий рівень могли поставити заново: другий активний алерт на ту саму ціну не потрібен.
+	result, err := db.ExecContext(ctx, `UPDATE price_alerts AS pa
+		SET status = 'active', created_at = clock_timestamp(), updated_at = NOW()
+		WHERE id = $1 AND status = 'canceled' AND NOT EXISTS (
+			SELECT 1 FROM price_alerts AS same WHERE same.chat_id = pa.chat_id AND same.symbol = pa.symbol
+			AND same.target_price = pa.target_price AND same.status = 'active')`, id)
+	if err != nil {
+		return priceAlert{}, "", err
+	}
+	updated, err := result.RowsAffected()
+	if err != nil {
+		return priceAlert{}, "", err
+	}
+	if updated == 0 {
+		return alert, "duplicate", nil
+	}
+	return alert, "", nil
 }
 
 func (a *App) cancelPriceAlert(ctx context.Context, db databaseExecutor, chatID, id int64) (bool, error) {

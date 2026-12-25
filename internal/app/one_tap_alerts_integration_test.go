@@ -126,7 +126,7 @@ func TestIntegrationButtonCreatesAlertAtShownPriceInPlace(t *testing.T) {
 		t.Errorf("single undo reply: %+v", undone)
 	}
 	tapButtonForTest(t, a, 17, 701, "alerts_list")
-	if list := onlyReplyForTest(t, db, 17); !strings.Contains(list.text, "Алертів немає") || strings.Contains(list.text, "BTC") {
+	if list := onlyReplyForTest(t, db, 17); !strings.HasPrefix(list.text, "*Поки що жодного алерта*") || strings.Contains(list.markup, "alerts_del_") {
 		t.Errorf("list with canceled alerts: %+v", list)
 	}
 }
@@ -193,11 +193,11 @@ func TestIntegrationEveryAlertScreenReplacesPreviousOne(t *testing.T) {
 	for i, tc := range []struct{ data, text, markup string }{
 		{"alerts_coin_ETH", "ETH зараз", "• ETH"},
 		{"alerts_home", "BTC зараз $62 274", "alerts_both_BTC_65388_59160"},
-		{"alerts_list", "Алертів немає", "alerts_coin_BTC"},
+		{"alerts_list", "*Поки що жодного алерта*\n\n*BTC зараз $62 274*", "alerts_set_BTC_65388_59160"},
 		// Кнопки повідомлень, надісланих попередньою версією.
 		{"alerts_menu", "За яким рівнем стежити?", "alerts_set_BTC_74729_49819"},
 		{"alerts_add_BTC_+10", "Готово", "alerts_undo_BTC_1"},
-		{"alerts_del_1", "Алерт скасовано.\n\nАлертів немає", "alerts_coin_BTC"},
+		{"alerts_del_1", "*BTC прибрано. Можна повернути*\n0 з 10 алертів", "alerts_back_1"},
 		{"alerts_set_DOGE_2_1", "Формат", "alerts_coin_BTC"},
 		{"alerts_unknown", "Формат", "alerts_coin_BTC"},
 	} {

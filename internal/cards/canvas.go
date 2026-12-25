@@ -241,3 +241,9 @@ func withAlpha(ink color.NRGBA, opacity float64) color.NRGBA {
 	ink.A = uint8(math.Round(255 * opacity))
 	return ink
 }
+
+// mix повертає непрозорий колір: share від ink, решта від base.
+func mix(ink, base color.NRGBA, share float64) color.NRGBA {
+	blend := func(a, b uint8) uint8 { return uint8(float64(a)*share + float64(b)*(1-share) + 0.5) }
+	return color.NRGBA{blend(ink.R, base.R), blend(ink.G, base.G), blend(ink.B, base.B), 0xff}
+}

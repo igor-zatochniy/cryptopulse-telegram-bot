@@ -77,6 +77,9 @@ func FormatAlertPercent(percent float64) string {
 	return sign + trimPercent(math.Abs(percent)) + "%"
 }
 
+// FormatDistance повертає відсоток без знака й зайвих нулів: 3.7%.
+func FormatDistance(percent float64) string { return trimPercent(math.Abs(percent)) + "%" }
+
 // Ціна встигає зрушити між показом кнопки й натисканням, тому 4.98% показуємо як 5%.
 func trimPercent(magnitude float64) string {
 	scale := 10.0

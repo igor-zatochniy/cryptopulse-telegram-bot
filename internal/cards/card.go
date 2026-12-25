@@ -24,6 +24,8 @@ const (
 	Levels Kind = "levels"
 	// Triggered — ціна дійшла до рівня.
 	Triggered Kind = "triggered"
+	// Mine — активні алерти чату та відстань до кожного рівня.
+	Mine Kind = "mine"
 )
 
 // Quote — стовпчик з ціною іншої монети під графіком.
@@ -33,6 +35,21 @@ type Quote struct {
 	Change *float64 `json:"change,omitempty"`
 	// InUAH — офіційний курс валюти в гривнях: замість зміни за добу під ним стоїть джерело.
 	InUAH bool `json:"in_uah,omitempty"`
+}
+
+// Стани рядка на картці Mine; порожній означає, що бот стежить за рівнем.
+const (
+	Removed = "removed"
+	Fired   = "fired"
+)
+
+// Alert — рядок картки Mine: шлях ціни від Base до Target.
+type Alert struct {
+	Coin   string  `json:"coin"`
+	Price  float64 `json:"price"`
+	Base   float64 `json:"base"`
+	Target float64 `json:"target"`
+	State  string  `json:"state,omitempty"`
 }
 
 // Card містить усе потрібне для малювання, тому картку можна зберегти в черзі й намалювати під час відправлення.
@@ -54,6 +71,7 @@ type Card struct {
 	Base    float64               `json:"base,omitempty"`
 	Ranges  []telegram.AlertRange `json:"ranges,omitempty"`
 	Quotes  []Quote               `json:"quotes,omitempty"`
+	Alerts  []Alert               `json:"alerts,omitempty"`
 	// Bot і Time — підпис унизу картки.
 	Bot  string `json:"bot,omitempty"`
 	Time string `json:"time,omitempty"`
@@ -78,9 +96,9 @@ const (
 )
 
 var labels = map[string]map[string]string{
-	"ua": {"now": "%s зараз", "day": "%s за добу", "watching": "Стежу за %s", "level": "твій рівень %s", "per": "%s за 1 %s", "month": "30 днів", "current": "зараз", "nbu": "курс НБУ"},
-	"en": {"now": "%s now", "day": "%s in 24 h", "watching": "Watching %s", "level": "your level %s", "per": "%s per 1 %s", "month": "30 days", "current": "now", "nbu": "NBU rate"},
-	"ru": {"now": "%s сейчас", "day": "%s за сутки", "watching": "Слежу за %s", "level": "твой уровень %s", "per": "%s за 1 %s", "month": "30 дней", "current": "сейчас", "nbu": "курс НБУ"},
+	"ua": {"now": "%s зараз", "day": "%s за добу", "watching": "Стежу за %s", "level": "твій рівень %s", "per": "%s за 1 %s", "month": "30 днів", "current": "зараз", "nbu": "курс НБУ", "at": "зараз %s", "left": "ще %s", "removed": "прибрано", "fired": "спрацював"},
+	"en": {"now": "%s now", "day": "%s in 24 h", "watching": "Watching %s", "level": "your level %s", "per": "%s per 1 %s", "month": "30 days", "current": "now", "nbu": "NBU rate", "at": "now %s", "left": "%s left", "removed": "removed", "fired": "fired"},
+	"ru": {"now": "%s сейчас", "day": "%s за сутки", "watching": "Слежу за %s", "level": "твой уровень %s", "per": "%s за 1 %s", "month": "30 дней", "current": "сейчас", "nbu": "курс НБУ", "at": "сейчас %s", "left": "ещё %s", "removed": "убран", "fired": "сработал"},
 }
 
 func label(lang, key string) string {
@@ -96,6 +114,9 @@ func validPrice(price float64) bool {
 
 // Validate відхиляє дані, з яких не вийде правдивий графік.
 func (c Card) Validate() error {
+	if c.Kind == Mine {
+		return validateAlerts(c.Alerts)
+	}
 	if !validPrice(c.Price) || c.Coin == "" {
 		return errors.New("card needs a coin with a valid price")
 	}
@@ -130,6 +151,18 @@ func (c Card) Validate() error {
 	return nil
 }
 
+func validateAlerts(alerts []Alert) error {
+	if len(alerts) == 0 {
+		return errors.New("alerts card needs alerts")
+	}
+	for _, alert := range alerts {
+		if alert.Coin == "" || !validPrice(alert.Price) || !validPrice(alert.Base) || !validPrice(alert.Target) || alert.Base == alert.Target {
+			return errors.New("alerts card has an invalid alert")
+		}
+	}
+	return nil
+}
+
 // Render малює картку й повертає PNG. Помилка не має зупиняти повідомлення: його можна надіслати текстом.
 func (c Card) Render() (encoded []byte, err error) {
 	defer func() {
@@ -154,6 +187,8 @@ func (c Card) Render() (encoded []byte, err error) {
 		p.levels()
 	case Triggered:
 		p.triggered()
+	case Mine:
+		p.mine()
 	}
 	if p.err != nil {
 		return nil, p.err
@@ -247,17 +282,22 @@ func (p *painter) change(style textStyle, x, top, lineHeight, percent float64, f
 	}
 	side, gap := style.size*0.86, style.size*0.27
 	if paint {
-		bottom := style.baseline(top, lineHeight)
-		peak := bottom - style.size*0.76
-		if percent < 0 {
-			bottom, peak = peak, bottom
-		}
-		var triangle path
-		triangle.polygon(scaled([]point{{x, bottom}, {x + side, bottom}, {x + side/2, peak}})...)
-		p.fill(triangle, direction(percent > 0))
+		p.triangle(style, x, top, lineHeight, percent > 0, direction(percent > 0))
 		p.text(style, x+side+gap, top, lineHeight, direction(percent > 0), text)
 	}
 	return side + gap + p.width(style, text)
+}
+
+// triangle малює ▲ або ▼ заввишки з цифри: у шрифтах карток цих знаків немає.
+func (p *painter) triangle(style textStyle, x, top, lineHeight float64, up bool, ink color.NRGBA) {
+	side, bottom := style.size*0.86, style.baseline(top, lineHeight)
+	peak := bottom - style.size*0.76
+	if !up {
+		bottom, peak = peak, bottom
+	}
+	var shape path
+	shape.polygon(scaled([]point{{x, bottom}, {x + side, bottom}, {x + side/2, peak}})...)
+	p.fill(shape, ink)
 }
 
 func (p *painter) footer(top float64) {
@@ -608,9 +648,116 @@ func (p *painter) triggered() {
 	p.footer(chartBottom)
 }
 
+// maxFullRows — скільки алертів вміщується з усіма подробицями; довший список стискаємо, щоб Telegram не зменшував картку.
+const maxFullRows = 4
+
+func (p *painter) mine() {
+	const fullRow, compactRow = 106.0, 46.0
+	row, draw := fullRow, p.fullAlert
+	if len(p.card.Alerts) > maxFullRows {
+		row, draw = compactRow, p.compactAlert
+	}
+	bottom := row * float64(len(p.card.Alerts))
+	p.begin(bottom + footerHeight)
+	for i, alert := range p.card.Alerts {
+		top := row * float64(i)
+		if i > 0 {
+			p.rect(0, top, cardWidth, top+1, divider)
+		}
+		draw(alert, top)
+	}
+	p.footer(bottom)
+}
+
+// tone приглушує кольори прибраного алерта.
+func (alert Alert) tone(ink color.NRGBA) color.NRGBA {
+	if alert.State != Removed {
+		return ink
+	}
+	return mix(ink, background, 0.4)
+}
+
+// status повертає напис праворуч і його колір: скільки лишилося до рівня або що сталося з алертом.
+func (p *painter) status(alert Alert) (string, color.NRGBA) {
+	switch alert.State {
+	case Removed:
+		return label(p.card.Lang, "removed"), alert.tone(direction(alert.Target > alert.Base))
+	case Fired:
+		return label(p.card.Lang, "fired"), gold
+	}
+	left := telegram.FormatDistance(distance(alert.Price, alert.Target))
+	return fmt.Sprintf(label(p.card.Lang, "left"), left), direction(alert.Target > alert.Base)
+}
+
+// target малює ▲ або ▼ з ціною рівня й повертає ширину напису.
+func (p *painter) target(style textStyle, alert Alert, x, top, lineHeight float64, paint bool) float64 {
+	price, offset := p.usd(alert.Target), style.size*1.13
+	if paint {
+		p.triangle(style, x, top, lineHeight, alert.Target > alert.Base, alert.tone(white))
+		p.text(style, x+offset, top, lineHeight, alert.tone(white), price)
+	}
+	return offset + p.width(style, price)
+}
+
+// progress показує, яку частину шляху від ціни встановлення до рівня вже пройдено.
+func (p *painter) progress(alert Alert, y, width, radius float64) {
+	const left, right = sideMargin + 4, cardWidth - sideMargin - 6
+	done := min(max((alert.Price-alert.Base)/(alert.Target-alert.Base), 0), 1)
+	if alert.State == Fired {
+		done = 1
+	}
+	x := left + (right-left)*done
+	p.line(alert.tone(grid), width, point{left, y}, point{right, y})
+	if done > 0 {
+		p.line(alert.tone(direction(alert.Target > alert.Base)), width, point{left, y}, point{x, y})
+	}
+	p.line(alert.tone(white), 3, point{right + 2, y - radius - 1}, point{right + 2, y + radius + 1})
+	p.dot(x, y, radius, alert.tone(white))
+}
+
+func (p *painter) fullAlert(alert Alert, top float64) {
+	const right = cardWidth - sideMargin
+	status, ink := p.status(alert)
+	p.text(p.display(19), sideMargin, top+15, 23, alert.tone(white), alert.Coin)
+	p.textRight(p.display(19), right, top+15, 23, ink, status)
+	p.progress(alert, top+55, 5, 6)
+
+	const gap = 8.0
+	style := p.body(13)
+	now := fmt.Sprintf(label(p.card.Lang, "at"), p.usd(alert.Price))
+	hryvnia, extra := "", 0.0
+	if p.card.UAHRate > 0 {
+		hryvnia, extra = p.uah(alert.Target), gap
+	}
+	width := p.width(style, now) + p.target(style, alert, 0, 0, 0, false) + p.width(style, hryvnia)
+	if available := right - sideMargin - 2*gap - extra; width > available {
+		style.size *= available / width
+	}
+	line := top + 72
+	p.text(style, sideMargin, line, 18, alert.tone(muted), now)
+	p.textRight(style, right, line, 18, alert.tone(gold), hryvnia)
+	x := right - p.width(style, hryvnia) - extra - p.target(style, alert, 0, 0, 0, false)
+	p.target(style, alert, x, line, 18, true)
+}
+
+func (p *painter) compactAlert(alert Alert, top float64) {
+	status, ink := p.status(alert)
+	p.text(p.display(14), sideMargin, top+7, 20, alert.tone(white), alert.Coin)
+	p.target(p.body(13), alert, sideMargin+50, top+7, 20, true)
+	p.textRight(p.display(14), cardWidth-sideMargin, top+7, 20, ink, status)
+	p.progress(alert, top+35, 3.5, 4)
+}
+
 // Alt описує картку словами: для журналів і перевірок, що малюнок збігається з текстом повідомлення.
 func (c Card) Alt() string {
-	parts := []string{string(c.Kind), c.Coin, telegram.FormatUSD(c.Lang, c.Price)}
+	parts := []string{string(c.Kind)}
+	for _, alert := range c.Alerts {
+		parts = append(parts, alert.Coin, telegram.FormatUSD(c.Lang, alert.Target))
+	}
+	if c.Kind == Mine {
+		return strings.Join(parts, " ")
+	}
+	parts = append(parts, c.Coin, telegram.FormatUSD(c.Lang, c.Price))
 	for _, level := range []float64{c.Up, c.Down} {
 		if level > 0 {
 			parts = append(parts, telegram.FormatUSD(c.Lang, level))
