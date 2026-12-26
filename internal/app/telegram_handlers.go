@@ -196,10 +196,10 @@ func (a *App) processTelegramUpdateWithDB(
 		}
 		appmetrics.DBOperationsTotal.WithLabelValues("unsubscribe", "success").Inc()
 		a.sendScreen(ctx, chatID, a.subscriptionOffScreen(lang))
-	case "interval":
-		reply, err := a.subscriptionScreen(ctx, db, chatID, lang)
+	case "interval", "time":
+		reply, err := a.scheduleCommandScreen(ctx, db, chatID, lang, strings.TrimSpace(update.Message.CommandArguments()))
 		if err != nil {
-			slog.Error("failed to read schedule settings", "chat_id", chatID, "error", err)
+			slog.Error("failed to process schedule settings", "chat_id", chatID, "error", err)
 			a.sendSafeMessage(ctx, chatID, apptelegram.Text(lang, "db_err"), nil)
 			return err
 		}

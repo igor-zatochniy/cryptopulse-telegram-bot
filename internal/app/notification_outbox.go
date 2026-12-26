@@ -99,7 +99,9 @@ func (a *App) createCronNotificationJobs(ctx context.Context) (int, error) {
 	}
 
 	// Хвилину доби за Києвом рахує Go: назва часового поясу в PostgreSQL залежить від версії tzdata.
-	// Зведення без свіжих цін чекає наступного виклику cron.
+	// Зведення без свіжих цін чекає наступного виклику cron. Час порівнюємо за показами годинника: у ніч переведення
+	// година з 03:00 повторюється, але зведення приходить один раз.
+	clockChangedAt, clockShift := a.kyivClockChange(claimedAt)
 	rows, err := tx.QueryContext(dbCtx, `WITH claim_clock AS (
 		SELECT NOW() AS claimed_at
 	), due AS (
@@ -112,8 +114,9 @@ func (a *App) createCronNotificationJobs(ctx context.Context) (int, error) {
 		WHERE s.is_subscribed = TRUE
 		AND CASE WHEN s.digest_minute IS NULL
 			THEN date_trunc('minute', COALESCE(s.last_sent, TIMESTAMPTZ 'epoch')) <= date_trunc('minute', claim_clock.claimed_at) - (COALESCE(s.interval_minutes, 60) * INTERVAL '1 minute')
-			ELSE $3::boolean AND s.digest_minute BETWEEN $2::int - $4::int AND $2::int
-				AND date_trunc('minute', s.last_sent) < date_trunc('minute', claim_clock.claimed_at) - ($2::int - s.digest_minute) * INTERVAL '1 minute'
+			ELSE $3::boolean AND MOD($2::int - s.digest_minute + 1440, 1440) <= $4::int
+				AND date_trunc('minute', s.last_sent) + (CASE WHEN s.last_sent < $5::timestamptz THEN $6::int ELSE 0 END) * INTERVAL '1 second'
+					< date_trunc('minute', claim_clock.claimed_at) - MOD($2::int - s.digest_minute + 1440, 1440) * INTERVAL '1 minute'
 		END
 		AND (s.cron_claimed_until IS NULL OR s.cron_claimed_until < claim_clock.claimed_at)
 		AND (s.delivery_suspended_until IS NULL OR s.delivery_suspended_until <= claim_clock.claimed_at)
@@ -135,7 +138,7 @@ func (a *App) createCronNotificationJobs(ctx context.Context) (int, error) {
 		RETURNING s.chat_id, due.language_code, due.digest, due.claimed_at
 	)
 	SELECT chat_id, language_code, digest, claimed_at FROM claimed`,
-		workers.CronBatchLimit, a.kyivMinute(claimedAt), a.pricesFresh(time.Now().UTC()), digestCatchUpMinutes)
+		workers.CronBatchLimit, a.kyivMinute(claimedAt), a.pricesFresh(time.Now().UTC()), digestCatchUpMinutes, clockChangedAt, clockShift)
 	if err != nil {
 		appmetrics.DBOperationsTotal.WithLabelValues("create_notification_jobs", "error").Inc()
 		return 0, err

@@ -1,6 +1,7 @@
 package telegram
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
@@ -40,7 +41,41 @@ func TestScheduleKeyboardMarksTheChosenTime(t *testing.T) {
 	if times != len(digestMinutes) || len(marked) != 1 || marked[0] != "• 09:00 digest_at_540" {
 		t.Errorf("%d times, marked %q", times, marked)
 	}
-	for _, minute := range []int{-1, 0, 541, 1440} {
+}
+
+func TestHoursKeyboardOffersEveryHour(t *testing.T) {
+	rows := HoursKeyboard("ua", 23*60).InlineKeyboard
+	if len(rows) != 5 || *rows[4][0].CallbackData != DigestMenuCallback {
+		t.Fatalf("rows: %+v", rows)
+	}
+	var labels []string
+	for i, row := range rows[:4] {
+		for j, button := range row {
+			if want := DigestTimePrefix + strconv.Itoa((i*6+j)*60); *button.CallbackData != want {
+				t.Errorf("%s = %s, want %s", button.Text, *button.CallbackData, want)
+			}
+			labels = append(labels, button.Text)
+		}
+	}
+	if len(labels) != 24 || labels[0] != "00" || labels[9] != "09" || labels[23] != "• 23" {
+		t.Errorf("hours: %q", labels)
+	}
+}
+
+func TestParseDigestTime(t *testing.T) {
+	for text, want := range map[string]int{
+		"7": 420, "07": 420, "7:30": 450, "07.30": 450, "0": 0, "00:00": 0, "24": 0, "24:00": 0, "23:59": 1439, "03:05": 185,
+	} {
+		if got, ok := ParseDigestTime(text); !ok || got != want || !AllowedDigestMinute(got) {
+			t.Errorf("%q = %d, %t, want %d", text, got, ok, want)
+		}
+	}
+	for _, text := range []string{"", "25", "24:01", "7:60", "7:5", "7:005", "-1", "+7", "7:30:00", "730", "7 30", "сім", "7:", ":30"} {
+		if got, ok := ParseDigestTime(text); ok {
+			t.Errorf("%q = %d, want an error", text, got)
+		}
+	}
+	for _, minute := range []int{-1, 1440} {
 		if AllowedDigestMinute(minute) {
 			t.Errorf("minute %d is allowed", minute)
 		}

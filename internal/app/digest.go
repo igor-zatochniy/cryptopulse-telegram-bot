@@ -85,13 +85,24 @@ func (a *App) scheduleScreen(lang string, current subscription, now time.Time) s
 		}
 	}
 	next := "next_today"
-	if a.kyivMinute(now) >= current.digestMinute {
+	switch {
+	case current.digestMinute == 0:
+		next = "next_midnight"
+	case a.kyivMinute(now) >= current.digestMinute:
 		next = "next_tomorrow"
 	}
 	return screen{
 		text: "*" + fmt.Sprintf(apptelegram.DigestText(lang, "daily"), apptelegram.FormatDigestMinute(current.digestMinute)) + "*\n" +
 			apptelegram.DigestText(lang, "daily_note") + "\n\n" + apptelegram.DigestText(lang, next),
 		keyboard: apptelegram.ScheduleKeyboard(lang, current.digestMinute),
+	}
+}
+
+// hoursScreen показує всі години доби; note пояснює, як задати хвилини.
+func (a *App) hoursScreen(lang string, current subscription, heading string) screen {
+	return screen{
+		text:     "*" + apptelegram.DigestText(lang, heading) + "*\n" + apptelegram.DigestText(lang, heading+"_note"),
+		keyboard: apptelegram.HoursKeyboard(lang, current.digestMinute),
 	}
 }
 
@@ -107,6 +118,19 @@ func (a *App) subscriptionOffScreen(lang string) screen {
 func (a *App) kyivMinute(at time.Time) int {
 	local := at.In(a.kyivLoc)
 	return local.Hour()*60 + local.Minute()
+}
+
+// kyivClockChange повертає момент останнього переведення годинника і скільки секунд додати до часу перед ним,
+// щоб порівнювати його з новішим за показами годинника.
+func (a *App) kyivClockChange(at time.Time) (time.Time, int) {
+	local := at.In(a.kyivLoc)
+	changed, _ := local.ZoneBounds()
+	if changed.IsZero() {
+		return time.Unix(0, 0).UTC(), 0
+	}
+	_, before := changed.Add(-time.Second).Zone()
+	_, after := local.Zone()
+	return changed.UTC(), before - after
 }
 
 func (a *App) handleDigestCallback(ctx context.Context, db databaseExecutor, query *tgbotapi.CallbackQuery, lang string) error {
@@ -134,10 +158,13 @@ func (a *App) digestCallbackScreen(ctx context.Context, db databaseExecutor, cha
 		if err := a.subscribe(ctx, db, chatID, lang); err != nil {
 			return screen{}, err
 		}
-	case data == apptelegram.DigestOftenCallback:
+	case data == apptelegram.DigestHoursCallback, data == apptelegram.DigestOftenCallback:
 		current, err := a.loadSubscription(ctx, db, chatID)
 		if err != nil {
 			return screen{}, err
+		}
+		if current.subscribed && data == apptelegram.DigestHoursCallback {
+			return a.hoursScreen(lang, current, "hours"), nil
 		}
 		if current.subscribed {
 			return screen{text: apptelegram.Text(lang, "interval_m"), keyboard: apptelegram.IntervalMenuKeyboard(lang)}, nil
@@ -148,15 +175,41 @@ func (a *App) digestCallbackScreen(ctx context.Context, db databaseExecutor, cha
 			slog.Warn("scheduled summary time is not allowed", "chat_id", chatID, "payload", data)
 			return screen{}, nil
 		}
-		// Як і вибір інтервалу, час не вмикає вимкнену розсилку: старі кнопки не скасовують новішу відписку.
-		if _, err := db.ExecContext(ctx, `UPDATE subscribers SET digest_minute = $2, interval_minutes = $3, last_sent = NOW()
-			WHERE chat_id = $1 AND is_subscribed = TRUE`, chatID, minute, digestIntervalMinutes); err != nil {
+		if err := a.setDigestMinute(ctx, db, chatID, minute); err != nil {
 			return screen{}, err
 		}
 	case data != apptelegram.DigestMenuCallback:
 		return screen{}, nil
 	}
 	return a.subscriptionScreen(ctx, db, chatID, lang)
+}
+
+// scheduleCommandScreen відповідає на /interval і /time; аргумент задає точний час зведення.
+func (a *App) scheduleCommandScreen(ctx context.Context, db databaseExecutor, chatID int64, lang, argument string) (screen, error) {
+	minute, ok := apptelegram.ParseDigestTime(argument)
+	if ok {
+		if err := a.setDigestMinute(ctx, db, chatID, minute); err != nil {
+			return screen{}, err
+		}
+	}
+	if ok || argument == "" {
+		return a.subscriptionScreen(ctx, db, chatID, lang)
+	}
+	current, err := a.loadSubscription(ctx, db, chatID)
+	if err != nil {
+		return screen{}, err
+	}
+	if !current.subscribed {
+		return a.subscriptionOffScreen(lang), nil
+	}
+	return a.hoursScreen(lang, current, "bad_time"), nil
+}
+
+// setDigestMinute, як і вибір інтервалу, не вмикає вимкнену розсилку: старі кнопки не скасовують новішу відписку.
+func (a *App) setDigestMinute(ctx context.Context, db databaseExecutor, chatID int64, minute int) error {
+	_, err := db.ExecContext(ctx, `UPDATE subscribers SET digest_minute = $2, interval_minutes = $3, last_sent = NOW()
+		WHERE chat_id = $1 AND is_subscribed = TRUE`, chatID, minute, digestIntervalMinutes)
+	return err
 }
 
 func digestMinuteFromCallback(data string) (int, bool) {
@@ -228,7 +281,8 @@ func (a *App) digestScreen(lang string, alerts []digestAlert, now time.Time) scr
 func (a *App) digestHeading(lang string, alerts []digestAlert, now time.Time) string {
 	var fired []digestAlert
 	var coins []string
-	night := now.In(a.kyivLoc).Hour() < 12
+	hour := now.In(a.kyivLoc).Hour()
+	night := hour >= 5 && hour < 12 // Зведення опівночі розповідає про день, що минув.
 	for _, alert := range alerts {
 		if !alert.firedAt.Valid {
 			continue

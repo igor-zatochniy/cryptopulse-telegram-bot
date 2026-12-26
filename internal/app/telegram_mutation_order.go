@@ -37,6 +37,10 @@ func telegramMutationSetting(update tgbotapi.Update) string {
 		switch update.Message.Command() {
 		case "subscribe", "unsubscribe":
 			return "subscription"
+		case "interval", "time":
+			if _, ok := apptelegram.ParseDigestTime(strings.TrimSpace(update.Message.CommandArguments())); ok {
+				return "interval"
+			}
 		}
 	}
 	return ""

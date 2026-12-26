@@ -53,7 +53,7 @@ func TestStartScreenOffersOneTapAlertAtShownPrice(t *testing.T) {
 	want := "*BTC зараз $62 274*\n2 848 431 ₴ · ▲ 1.84% за добу\n\n" +
 		"ETH $1 720 · ▼ 0.62%\nSOL $142.10 · 0.00%\nBNB $571.20\n🕒 _Дані станом на 12:00:00 (Київ)_\n\n" +
 		"*Написати, коли BTC зрушить на 5%?*\nПеревіряю ціни кожні 15 секунд.\n\n" +
-		"Зведення щоранку: /subscribe\nМова · Language: /language"
+		"Зведення раз на день: /subscribe\nМова · Language: /language"
 	if plainSpaces(got.text) != want {
 		t.Errorf("start text:\n%s\nwant:\n%s", plainSpaces(got.text), want)
 	}

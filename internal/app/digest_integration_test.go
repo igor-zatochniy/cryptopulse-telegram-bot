@@ -5,6 +5,7 @@ package app
 import (
 	"context"
 	"database/sql"
+	"encoding/binary"
 	"strings"
 	"testing"
 	"time"
@@ -66,6 +67,82 @@ func TestIntegrationDigestIsDueOnceADayAtItsTime(t *testing.T) {
 	if n := createdForTest(t, a); n != 1 {
 		t.Fatalf("next day created %d", n)
 	}
+}
+
+func TestIntegrationLateDigestCrossesMidnight(t *testing.T) {
+	a, db, _ := newDigestApp(t)
+	now := time.Now().UTC()
+	a.kyivLoc = time.FixedZone("after midnight", 1800-(now.Hour()*3600+now.Minute()*60)) // зараз 00:30
+	insertDigestForTest(t, db, 1, 22*60, "1 day")                                        // сервіс спав з 22:00
+	insertDigestForTest(t, db, 2, 0, "1 day")                                            // опівнічне зведення
+	insertDigestForTest(t, db, 3, 22*60, "150 minute")                                   // вчорашнє вже надіслано
+	insertDigestForTest(t, db, 4, 20*60+30, "1 day")                                     // запізно
+	insertDigestForTest(t, db, 5, 60, "1 day")                                           // ще рано
+	insertDigestForTest(t, db, 6, 23*60+45, "10 minute")                                 // час вибрано вже після нього
+	if n := createdForTest(t, a); n != 2 {
+		t.Fatalf("created %d jobs, want 2", n)
+	}
+	assertSQLCount(t, db, 2, `SELECT COUNT(*) FROM notification_jobs WHERE chat_id IN (1, 2)`)
+}
+
+// clockSetBackZone — пояс, де зараз полудень, а пів години тому годинник перевели на годину назад.
+func clockSetBackZone(t *testing.T, now time.Time) *time.Location {
+	t.Helper()
+	offset := 12*3600 - (now.Hour()*3600 + now.Minute()*60)
+	data := append([]byte("TZif"), make([]byte, 16)...)
+	for _, count := range []int{0, 0, 0, 1, 2, 8} {
+		data = binary.BigEndian.AppendUint32(data, uint32(count))
+	}
+	data = binary.BigEndian.AppendUint32(data, uint32(now.Add(-30*time.Minute).Unix()))
+	data = append(data, 1)
+	data = append(binary.BigEndian.AppendUint32(data, uint32(int32(offset+3600))), 1, 0)
+	data = append(binary.BigEndian.AppendUint32(data, uint32(int32(offset))), 0, 4)
+	location, err := time.LoadLocationFromTZData("clock set back", append(data, "OLD\x00NEW\x00"...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return location
+}
+
+func TestIntegrationDigestComesOnceWhenTheHourRepeats(t *testing.T) {
+	a, db, _ := newDigestApp(t)
+	a.kyivLoc = clockSetBackZone(t, time.Now().UTC())
+	// 11:45 було 75 хвилин тому й ще раз 15 хвилин тому.
+	repeated := a.kyivMinute(time.Now()) - 15
+	insertDigestForTest(t, db, 1, repeated, "75 minute")
+	insertDigestForTest(t, db, 2, repeated, "1 day")
+	if n := createdForTest(t, a); n != 1 {
+		t.Fatalf("created %d jobs, want 1", n)
+	}
+	assertSQLCount(t, db, 1, `SELECT COUNT(*) FROM notification_jobs WHERE chat_id = 2`)
+}
+
+func TestIntegrationTimeCommandSetsTheExactMinute(t *testing.T) {
+	a, db, telegram := newDigestApp(t)
+	send := func(id int, text, want, markup string, minute int) {
+		t.Helper()
+		update := commandUpdateWithID(id, 5, text)
+		update.Message.Entities[0].Length = len(strings.Fields(text)[0])
+		processOrderedUpdateForTest(t, a, update)
+		deliverAllRepliesForTest(t, a)
+		calls := telegram.take()
+		if len(calls) != 1 || !strings.HasPrefix(calls[0].text, want) || !strings.Contains(calls[0].markup, markup) {
+			t.Fatalf("%s: %+v", text, calls)
+		}
+		assertSQLCount(t, db, 1, `SELECT COUNT(*) FROM subscribers WHERE chat_id = 5 AND digest_minute = $1`, minute)
+	}
+	send(1, "/subscribe", "*Зведення щодня о 09:00*", "digest_hours", 540)
+	send(2, "/time 07:30", "*Зведення щодня о 07:30*", "digest_hours", 450)
+	send(3, "/time 25:00", "*Не зрозумів час*", "digest_at_1380", 450)
+	send(4, "/time", "*Зведення щодня о 07:30*", "digest_hours", 450)
+	send(5, "/interval 24.00", "*Зведення щодня о 00:00*", `"• 00:00"`, 0)
+	tapPhotoForTest(t, a, 6, 5, "digest_hours")
+	deliverAllRepliesForTest(t, a)
+	if calls := telegram.take(); len(calls) != 1 || !strings.HasPrefix(calls[0].text, "*Обери годину*") || !strings.Contains(calls[0].markup, `"• 00"`) {
+		t.Fatalf("hours: %+v", calls)
+	}
+	send(7, "/unsubscribe", "*Розсилку вимкнено*", "digest_on", 0)
+	send(8, "/time 10", "*Розсилку вимкнено*", "digest_on", 0)
 }
 
 func TestIntegrationDigestWaitsForFreshPrices(t *testing.T) {
@@ -156,7 +233,7 @@ func TestIntegrationSubscriptionStartsWithDailyDigest(t *testing.T) {
 	step(7, "digest_off", "*Розсилку вимкнено*", "digest_on", "NOT is_subscribed AND digest_minute = 1080")
 	step(8, "digest_at_540", "*Розсилку вимкнено*", "digest_on", "NOT is_subscribed AND digest_minute = 1080")
 	step(9, "digest_on", "*Зведення щодня о 18:00*", "• 18:00", "is_subscribed AND digest_minute = 1080")
-	tapPhotoForTest(t, a, 10, 5, "digest_at_541")
+	tapPhotoForTest(t, a, 10, 5, "digest_at_1440")
 	assertTelegramReplyCount(t, db, 10, 0)
 	assertSQLCount(t, db, 1, `SELECT COUNT(*) FROM subscribers WHERE digest_minute = 1080`)
 }

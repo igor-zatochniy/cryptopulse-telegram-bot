@@ -26,6 +26,7 @@ func TestDigestHeadingTellsTheMainNews(t *testing.T) {
 		{"night", "ua", "Уночі BTC дійшов до твого рівня $65 388", []digestAlert{active, firedAlert("BTCUSDT", 65388, night)}, morning, 0},
 		{"day", "ua", "За добу BTC дійшов до твого рівня $65 388", []digestAlert{firedAlert("BTCUSDT", 65388, day)}, morning, 0},
 		{"evening digest", "en", "Over the past day BTC reached your level $65,388", []digestAlert{firedAlert("BTCUSDT", 65388, night)}, morning.Add(9 * time.Hour), 0},
+		{"midnight digest", "ua", "За добу BTC дійшов до твого рівня $65 388", []digestAlert{firedAlert("BTCUSDT", 65388, morning.Add(14*time.Hour))}, morning.Add(15 * time.Hour), 0},
 		{"several", "ru", "Ночью сработали алерты: BTC, SOL", []digestAlert{
 			firedAlert("BTCUSDT", 65388, night), firedAlert("BTCUSDT", 68501, night), firedAlert("SOLUSDT", 150, night)}, morning, 0},
 		{"rose", "ua", "BTC виріс на 5% за добу", []digestAlert{active}, morning, 100},
@@ -95,6 +96,10 @@ func TestScheduleScreenTellsWhenTheNextDigestComes(t *testing.T) {
 			t.Errorf("%s: %q, want %s", at, got, want)
 		}
 	}
+	midnight := a.scheduleScreen("ua", subscription{subscribed: true, interval: digestIntervalMinutes}, time.Now())
+	if !strings.HasPrefix(midnight.text, "*Зведення щодня о 00:00*") || !strings.HasSuffix(midnight.text, "Наступне прийде опівночі.") {
+		t.Errorf("midnight: %q", midnight.text)
+	}
 	often := a.scheduleScreen("ua", subscription{subscribed: true, interval: 360, digestMinute: -1}, time.Now())
 	if !strings.HasPrefix(often.text, "*Курс кожні 6 год*") || strings.Contains(often.keyboard.InlineKeyboard[0][2].Text, "•") {
 		t.Errorf("interval: %+v", often)
@@ -104,12 +109,42 @@ func TestScheduleScreenTellsWhenTheNextDigestComes(t *testing.T) {
 func TestDigestCallbacksFollowSubscriptionOrder(t *testing.T) {
 	for data, want := range map[string]string{
 		"digest_on": "subscription", "digest_off": "subscription", "digest_at_540": "interval",
-		"digest_at_541": "", "digest_at_x": "", "digest_menu": "", "digest_often": "",
+		"digest_at_0": "interval", "digest_at_541": "interval",
+		"digest_at_1440": "", "digest_at_x": "", "digest_menu": "", "digest_often": "", "digest_hours": "",
 	} {
 		if got := telegramMutationSetting(tgbotapi.Update{CallbackQuery: &tgbotapi.CallbackQuery{
 			Data: data, Message: &tgbotapi.Message{Chat: &tgbotapi.Chat{ID: 1}},
 		}}); got != want {
 			t.Errorf("%s = %q, want %q", data, got, want)
 		}
+	}
+	for text, want := range map[string]string{"/time 07:30": "interval", "/interval 7": "interval", "/time": "", "/time soon": ""} {
+		command, _, _ := strings.Cut(text, " ")
+		if got := telegramMutationSetting(tgbotapi.Update{Message: &tgbotapi.Message{
+			Text: text, Entities: []tgbotapi.MessageEntity{{Type: "bot_command", Length: len(command)}},
+		}}); got != want {
+			t.Errorf("%s = %q, want %q", text, got, want)
+		}
+	}
+}
+
+func TestKyivClockChange(t *testing.T) {
+	kyiv, err := time.LoadLocation("Europe/Kyiv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &App{kyivLoc: kyiv}
+	autumn, spring := time.Date(2026, time.October, 25, 1, 0, 0, 0, time.UTC), time.Date(2027, time.March, 28, 1, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		at, changed time.Time
+		shift       int
+	}{{autumn, autumn, 3600}, {spring.Add(-time.Second), autumn, 3600}, {spring, spring, -3600}} {
+		if changed, shift := a.kyivClockChange(tc.at); !changed.Equal(tc.changed) || shift != tc.shift {
+			t.Errorf("%s: %s %d, want %s %d", tc.at, changed, shift, tc.changed, tc.shift)
+		}
+	}
+	a.kyivLoc = time.UTC
+	if changed, shift := a.kyivClockChange(autumn); changed.Unix() != 0 || shift != 0 {
+		t.Errorf("zone without changes: %s %d", changed, shift)
 	}
 }

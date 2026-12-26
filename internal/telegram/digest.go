@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 )
@@ -12,6 +13,7 @@ import (
 const (
 	DigestPrefix        = "digest_"
 	DigestMenuCallback  = "digest_menu"
+	DigestHoursCallback = "digest_hours"
 	DigestOftenCallback = "digest_often"
 	DigestOnCallback    = "digest_on"
 	DigestOffCallback   = "digest_off"
@@ -21,22 +23,38 @@ const (
 // DefaultDigestMinute — 09:00 за Києвом.
 const DefaultDigestMinute = 9 * 60
 
-// digestMinutes — години на кнопках. Усі вони після нічного переведення годинника, тому час доби завжди однозначний.
-var digestMinutes = []int{7 * 60, 8 * 60, DefaultDigestMinute, 10 * 60, 12 * 60, 18 * 60, 21 * 60}
+// digestMinutes — найзручніші години на першому екрані; решту відкриває «Інший час».
+var digestMinutes = []int{6 * 60, 7 * 60, 8 * 60, DefaultDigestMinute, 12 * 60, 18 * 60, 21 * 60, 0}
 
-// AllowedDigestMinute перевіряє час із callback.
-func AllowedDigestMinute(minute int) bool { return slices.Contains(digestMinutes, minute) }
+// AllowedDigestMinute перевіряє хвилину доби із callback.
+func AllowedDigestMinute(minute int) bool { return minute >= 0 && minute < 24*60 }
+
+// ParseDigestTime читає час із команди: 7, 07:30, 7.30 або 24:00.
+func ParseDigestTime(text string) (int, bool) {
+	hourText, minuteText, found := strings.Cut(strings.Replace(text, ".", ":", 1), ":")
+	if !found {
+		minuteText = "00"
+	}
+	hour, hourErr := strconv.ParseUint(hourText, 10, 8)
+	minute, minuteErr := strconv.ParseUint(minuteText, 10, 8)
+	if hourErr != nil || minuteErr != nil || len(minuteText) != 2 || minute > 59 || hour*60+minute > 24*60 {
+		return 0, false
+	}
+	return int((hour*60 + minute) % (24 * 60)), true
+}
 
 // FormatDigestMinute показує хвилину доби як 09:00.
 func FormatDigestMinute(minute int) string { return fmt.Sprintf("%02d:%02d", minute/60, minute%60) }
 
 var digestMessages = map[string]map[string]string{
 	"ua": {
-		"daily": "Зведення щодня о %s", "next_today": "Наступне прийде сьогодні.", "next_tomorrow": "Наступне прийде завтра.",
+		"daily": "Зведення щодня о %s", "next_today": "Наступне прийде сьогодні.", "next_tomorrow": "Наступне прийде завтра.", "next_midnight": "Наступне прийде опівночі.",
+		"hours": "Обери годину", "hours_note": "За київським часом. Точний час можна задати командою:\n`/time 07:30`",
+		"bad_time": "Не зрозумів час", "bad_time_note": "Обери годину або напиши час так:\n`/time 07:30`",
 		"daily_note": "Ціни, зміна за добу й найближчий рівень. Раз на день, без звуку, за київським часом.",
 		"often":      "Курс кожні %s", "often_note": "Можна отримувати одне зведення на день: обери час.",
 		"off": "Розсилку вимкнено", "off_note": "Цінові алерти працюють далі.",
-		"btn_often": "Частіше", "btn_off": "Вимкнути", "btn_on": "Увімкнути знову", "btn_time": "Змінити час", "btn_mine": "Мої алерти",
+		"btn_hours": "Інший час", "btn_often": "Частіше", "btn_off": "Вимкнути", "btn_on": "Увімкнути знову", "btn_time": "Змінити час", "btn_mine": "Мої алерти",
 		"night": "Уночі", "day": "За добу",
 		"reached": "%s %s дійшов до твого рівня %s", "reached_many": "%s спрацювали алерти: %s",
 		"rose": "%s виріс на %s за добу", "fell": "%s впав на %s за добу", "flat": "%s за добу майже не змінився", "title": "Ціни на %s",
@@ -45,11 +63,13 @@ var digestMessages = map[string]map[string]string{
 		"footer":    "Раз на день, без звуку",
 	},
 	"en": {
-		"daily": "Daily summary at %s", "next_today": "The next one comes today.", "next_tomorrow": "The next one comes tomorrow.",
+		"daily": "Daily summary at %s", "next_today": "The next one comes today.", "next_tomorrow": "The next one comes tomorrow.", "next_midnight": "The next one comes at midnight.",
+		"hours": "Pick an hour", "hours_note": "Kyiv time. To set the exact minute, send:\n`/time 07:30`",
+		"bad_time": "I did not get the time", "bad_time_note": "Pick an hour or send the time like this:\n`/time 07:30`",
 		"daily_note": "Prices, 24 hour change and your nearest level. Once a day, silent, Kyiv time.",
 		"often":      "Prices every %s", "often_note": "You can get one summary a day instead: pick a time.",
 		"off": "Scheduled messages are off", "off_note": "Price alerts keep working.",
-		"btn_often": "More often", "btn_off": "Turn off", "btn_on": "Turn on again", "btn_time": "Change time", "btn_mine": "My alerts",
+		"btn_hours": "Other time", "btn_often": "More often", "btn_off": "Turn off", "btn_on": "Turn on again", "btn_time": "Change time", "btn_mine": "My alerts",
 		"night": "Overnight", "day": "Over the past day",
 		"reached": "%s %s reached your level %s", "reached_many": "%s these alerts fired: %s",
 		"rose": "%s is up %s in 24 hours", "fell": "%s is down %s in 24 hours", "flat": "%s barely moved in 24 hours", "title": "Prices at %s",
@@ -58,11 +78,13 @@ var digestMessages = map[string]map[string]string{
 		"footer":    "Once a day, silent",
 	},
 	"ru": {
-		"daily": "Сводка каждый день в %s", "next_today": "Следующая придёт сегодня.", "next_tomorrow": "Следующая придёт завтра.",
+		"daily": "Сводка каждый день в %s", "next_today": "Следующая придёт сегодня.", "next_tomorrow": "Следующая придёт завтра.", "next_midnight": "Следующая придёт в полночь.",
+		"hours": "Выбери час", "hours_note": "По киевскому времени. Точное время можно задать командой:\n`/time 07:30`",
+		"bad_time": "Не понял время", "bad_time_note": "Выбери час или напиши время так:\n`/time 07:30`",
 		"daily_note": "Цены, изменение за сутки и ближайший уровень. Раз в день, без звука, по киевскому времени.",
 		"often":      "Курс каждые %s", "often_note": "Можно получать одну сводку в день: выбери время.",
 		"off": "Рассылка выключена", "off_note": "Ценовые алерты работают дальше.",
-		"btn_often": "Чаще", "btn_off": "Выключить", "btn_on": "Включить снова", "btn_time": "Изменить время", "btn_mine": "Мои алерты",
+		"btn_hours": "Другое время", "btn_often": "Чаще", "btn_off": "Выключить", "btn_on": "Включить снова", "btn_time": "Изменить время", "btn_mine": "Мои алерты",
 		"night": "Ночью", "day": "За сутки",
 		"reached": "%s %s дошёл до твоего уровня %s", "reached_many": "%s сработали алерты: %s",
 		"rose": "%s вырос на %s за сутки", "fell": "%s упал на %s за сутки", "flat": "%s за сутки почти не изменился", "title": "Цены на %s",
@@ -112,23 +134,39 @@ func digestButton(lang, key, callback string) tgbotapi.InlineKeyboardButton {
 
 // ScheduleKeyboard — вибір часу зведення; current позначає вибраний, -1 — жодного.
 func ScheduleKeyboard(lang string, current int) *tgbotapi.InlineKeyboardMarkup {
+	rows := digestTimeRows(digestMinutes, 4, current, FormatDigestMinute)
+	keyboard := tgbotapi.NewInlineKeyboardMarkup(append(rows,
+		tgbotapi.NewInlineKeyboardRow(digestButton(lang, "btn_hours", DigestHoursCallback), digestButton(lang, "btn_often", DigestOftenCallback)),
+		tgbotapi.NewInlineKeyboardRow(digestButton(lang, "btn_off", DigestOffCallback)))...)
+	return &keyboard
+}
+
+// HoursKeyboard — усі години доби: ніч, ранок, день і вечір окремими рядами.
+func HoursKeyboard(lang string, current int) *tgbotapi.InlineKeyboardMarkup {
+	minutes := make([]int, 24)
+	for hour := range minutes {
+		minutes[hour] = hour * 60
+	}
+	rows := digestTimeRows(minutes, 6, current, func(minute int) string { return fmt.Sprintf("%02d", minute/60) })
+	keyboard := tgbotapi.NewInlineKeyboardMarkup(append(rows, tgbotapi.NewInlineKeyboardRow(
+		tgbotapi.NewInlineKeyboardButtonData(AlertText(lang, "back"), DigestMenuCallback)))...)
+	return &keyboard
+}
+
+func digestTimeRows(minutes []int, perRow, current int, name func(int) string) [][]tgbotapi.InlineKeyboardButton {
 	var rows [][]tgbotapi.InlineKeyboardButton
-	const perRow = 4
-	for start := 0; start < len(digestMinutes); start += perRow {
+	for chunk := range slices.Chunk(minutes, perRow) {
 		var row []tgbotapi.InlineKeyboardButton
-		for _, minute := range digestMinutes[start:min(start+perRow, len(digestMinutes))] {
-			name := FormatDigestMinute(minute)
+		for _, minute := range chunk {
+			label := name(minute)
 			if minute == current {
-				name = "• " + name
+				label = "• " + label
 			}
-			row = append(row, tgbotapi.NewInlineKeyboardButtonData(name, DigestTimePrefix+strconv.Itoa(minute)))
+			row = append(row, tgbotapi.NewInlineKeyboardButtonData(label, DigestTimePrefix+strconv.Itoa(minute)))
 		}
 		rows = append(rows, row)
 	}
-	rows = append(rows, tgbotapi.NewInlineKeyboardRow(
-		digestButton(lang, "btn_often", DigestOftenCallback), digestButton(lang, "btn_off", DigestOffCallback)))
-	keyboard := tgbotapi.NewInlineKeyboardMarkup(rows...)
-	return &keyboard
+	return rows
 }
 
 // IntervalMenuKeyboard — інтервали з виходом до вибору часу.
