@@ -169,7 +169,7 @@ func TestIntegrationButtonAlertsKeepLimitAndFreshness(t *testing.T) {
 	// Місце лише для одного: пару не створюємо наполовину.
 	tapButtonForTest(t, a, 50, 704, "alerts_both_BTC_70001_50001")
 	assertSQLCount(t, db, 9, `SELECT COUNT(*) FROM price_alerts`)
-	if reply := onlyReplyForTest(t, db, 50); !strings.Contains(reply.text, "Ліміт") {
+	if reply := onlyReplyForTest(t, db, 50); !strings.HasPrefix(reply.text, "*Усі 10 місць зайняті*\nЩоб поставити обидва рівні") || strings.Contains(reply.markup, "alerts_swap") {
 		t.Fatalf("limit reply: %+v", reply)
 	}
 	tapButtonForTest(t, a, 51, 704, "alerts_set_BTC_70001_50001")

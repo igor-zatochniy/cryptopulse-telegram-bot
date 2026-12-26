@@ -34,7 +34,7 @@ func (a *App) settingsScreen(ctx context.Context, db databaseExecutor, chatID in
 	}
 	return screen{
 		text:     "*" + apptelegram.SettingsText(lang, "title") + "*\n" + apptelegram.SettingsText(lang, "note"),
-		keyboard: apptelegram.SettingsKeyboard(lang, digest, current.quietNights, a.priceAlertsEnabled),
+		keyboard: apptelegram.SettingsKeyboard(lang, digest, current.quietNights, a.priceAlertsEnabled, chatID > 0),
 	}, nil
 }
 

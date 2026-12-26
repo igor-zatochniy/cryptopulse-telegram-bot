@@ -43,9 +43,11 @@ func sampleCards() map[string]Card {
 		"triggered low": with(Triggered, func(c *Card) {
 			c.Down, c.Base, c.Percent = 62280, 65600, -5
 		}),
-		"mine":      {Kind: Mine, UAHRate: 45.74, Alerts: sampleAlerts(3), Bot: base.Bot, Time: base.Time},
-		"digest":    {Kind: Digest, UAHRate: 45.74, Quotes: append([]Quote{{Coin: "BTC", Price: 62274, Change: &change}}, quotes...), Bot: base.Bot, Time: "09:00", Date: "26 грудня"},
-		"mine long": {Kind: Mine, UAHRate: 45.74, Alerts: sampleAlerts(11), Bot: base.Bot, Time: base.Time},
+		"mine":       {Kind: Mine, UAHRate: 45.74, Alerts: sampleAlerts(3), Bot: base.Bot, Time: base.Time},
+		"digest":     {Kind: Digest, UAHRate: 45.74, Quotes: append([]Quote{{Coin: "BTC", Price: 62274, Change: &change}}, quotes...), Bot: base.Bot, Time: "09:00", Date: "26 грудня"},
+		"invite":     {Kind: Invite, Slots: []Slots{{Have: 10, Added: 5}, {Have: 10, Added: 5}}},
+		"invite max": {Kind: Invite, Slots: []Slots{{Have: 30}, {Have: 10, Added: 5}}},
+		"mine long":  {Kind: Mine, UAHRate: 45.74, Alerts: sampleAlerts(11), Bot: base.Bot, Time: base.Time},
 	}
 }
 
@@ -80,7 +82,7 @@ func at(picture image.Image, x, y float64) color.NRGBA {
 }
 
 func TestEveryCardRendersInEveryLanguage(t *testing.T) {
-	heights := map[Kind]int{Start: 341, Watching: 304, Levels: 282, Triggered: 372, Digest: 51 + 44 + 3*34 + 34}
+	heights := map[Kind]int{Start: 341, Watching: 304, Levels: 282, Triggered: 372, Digest: 51 + 44 + 3*34 + 34, Invite: 236}
 	for name, card := range sampleCards() {
 		for _, lang := range []string{"ua", "en", "ru"} {
 			card.Lang = lang
@@ -201,6 +203,16 @@ func TestInvalidDigestIsRejected(t *testing.T) {
 		"none": nil, "no coin": {{Price: 1}}, "no price": {{Coin: "BTC"}}, "bad change": {{Coin: "BTC", Price: 1, Change: &broken}},
 	} {
 		if data, err := (Card{Kind: Digest, Quotes: quotes}).Render(); err == nil || data != nil {
+			t.Errorf("%s: rendered %d bytes, err=%v", name, len(data), err)
+		}
+	}
+}
+
+func TestInvalidInviteIsRejected(t *testing.T) {
+	for name, slots := range map[string][]Slots{
+		"none": nil, "one side": {{Have: 10}}, "empty side": {{Have: 10}, {}}, "negative": {{Have: 10}, {Have: 20, Added: -5}}, "too many": {{Have: 10}, {Have: maxSlots, Added: 1}},
+	} {
+		if data, err := (Card{Kind: Invite, Slots: slots}).Render(); err == nil || data != nil {
 			t.Errorf("%s: rendered %d bytes, err=%v", name, len(data), err)
 		}
 	}

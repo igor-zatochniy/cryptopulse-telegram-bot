@@ -22,6 +22,8 @@ const (
 	AlertDeletePrefix = "alerts_del_"
 	// AlertRestorePrefix повертає алерт, щойно прибраний кнопкою AlertDeletePrefix.
 	AlertRestorePrefix = "alerts_back_"
+	// AlertSwapPrefix прибирає один алерт і ставить замість нього новий.
+	AlertSwapPrefix = "alerts_swap_"
 
 	// Ці кнопки є лише в повідомленнях, надісланих попередніми версіями бота.
 	AlertMenuCallback     = "alerts_menu"
@@ -63,10 +65,12 @@ var alertMessages = map[string]map[string]string{
 		"undone_both": "Скасовано. За цими рівнями більше не стежу.",
 		"invalid":     "Формат: `/alerts BTC +7.5`. Монети: BTC, ETH, SOL, BNB. Зростання: 0.01–1000%; падіння: 0.01–99.99%. До двох знаків після крапки.",
 		"stale":       "Зараз немає свіжої ціни, тому алерт не створено. Спробуй ще раз за кілька секунд.",
-		"limit":       "Ліміт: 10 активних алертів або повідомлень, що очікують доставки. Скасуй зайві у списку.",
-		"duplicate":   "Такий алерт уже працює.",
-		"disabled":    "Нові алерти зараз вимкнено. Раніше створені повідомлення можуть ще доставлятися; їх можна скасувати у списку.",
-		"empty":       "Поки що жодного алерта", "canceled": "Алерт скасовано.", "not_found": "Такого активного алерта в цьому чаті немає. Уже надіслане повідомлення не відкликається.",
+		"limit":       "Усі місця зайняті. Прибери зайвий алерт",
+		"full":        "Усі %d місць зайняті", "full_swap": "Прибери один алерт, і я одразу поставлю %s. Ось найдальші від ціни:",
+		"full_more": "Щоб поставити обидва рівні, прибери зайві алерти.", "mine_pictured": "На картинці %d найближчих",
+		"duplicate": "Такий алерт уже працює.",
+		"disabled":  "Нові алерти зараз вимкнено. Раніше створені повідомлення можуть ще доставлятися; їх можна скасувати у списку.",
+		"empty":     "Поки що жодного алерта", "canceled": "Алерт скасовано.", "not_found": "Такого активного алерта в цьому чаті немає. Уже надіслане повідомлення не відкликається.",
 		"mine": "Мої алерти", "mine_nearest": "Найближче до рівня %s", "mine_only": "До рівня %s ще %s",
 		"mine_count": "%s з %s алертів", "mine_left": "ще %s", "mine_gone": "прибрано", "mine_fired": "спрацював, надсилаю",
 		"mine_removed": "%s прибрано. Можна повернути", "mine_restored": "%s повернуто. Стежу далі",
@@ -103,10 +107,12 @@ var alertMessages = map[string]map[string]string{
 		"undone_both": "Canceled. I no longer watch these levels.",
 		"invalid":     "Format: `/alerts BTC +7.5`. Coins: BTC, ETH, SOL, BNB. Rise: 0.01–1000%; fall: 0.01–99.99%. Up to two decimal places.",
 		"stale":       "There is no fresh price right now, so the alert was not created. Try again in a few seconds.",
-		"limit":       "Limit: 10 active alerts or queued deliveries. Cancel the ones you don't need in the list.",
-		"duplicate":   "This alert is already on.",
-		"disabled":    "New alerts are turned off right now. Previously queued messages may still be delivered; you can cancel them in the list.",
-		"empty":       "No alerts yet", "canceled": "Alert canceled.", "not_found": "There is no such active alert in this chat. Messages already sent cannot be recalled.",
+		"limit":       "All slots are taken. Remove an alert first",
+		"full":        "All %d slots are taken", "full_swap": "Remove one alert and I will set %s right away. These are the farthest from the price:",
+		"full_more": "To set both levels, remove the alerts you do not need.", "mine_pictured": "The picture shows the %d closest",
+		"duplicate": "This alert is already on.",
+		"disabled":  "New alerts are turned off right now. Previously queued messages may still be delivered; you can cancel them in the list.",
+		"empty":     "No alerts yet", "canceled": "Alert canceled.", "not_found": "There is no such active alert in this chat. Messages already sent cannot be recalled.",
 		"mine": "My alerts", "mine_nearest": "%s is closest to its level", "mine_only": "%s is %s away from its level",
 		"mine_count": "%s of %s alerts", "mine_left": "%s left", "mine_gone": "removed", "mine_fired": "fired, on its way",
 		"mine_removed": "%s removed. You can put it back", "mine_restored": "%s is back. I keep watching",
@@ -143,10 +149,12 @@ var alertMessages = map[string]map[string]string{
 		"undone_both": "Отменено. За этими уровнями больше не слежу.",
 		"invalid":     "Формат: `/alerts BTC +7.5`. Монеты: BTC, ETH, SOL, BNB. Рост: 0.01–1000%; падение: 0.01–99.99%. До двух знаков после точки.",
 		"stale":       "Сейчас нет свежей цены, поэтому алерт не создан. Попробуй ещё раз через несколько секунд.",
-		"limit":       "Лимит: 10 активных алертов или сообщений в очереди. Отмени лишние в списке.",
-		"duplicate":   "Такой алерт уже работает.",
-		"disabled":    "Новые алерты сейчас выключены. Сообщения из очереди могут ещё доставляться; их можно отменить в списке.",
-		"empty":       "Пока ни одного алерта", "canceled": "Алерт отменён.", "not_found": "Такого активного алерта в этом чате нет. Уже отправленное сообщение не отзывается.",
+		"limit":       "Все места заняты. Убери лишний алерт",
+		"full":        "Все %d мест заняты", "full_swap": "Убери один алерт, и я сразу поставлю %s. Вот самые далёкие от цены:",
+		"full_more": "Чтобы поставить оба уровня, убери лишние алерты.", "mine_pictured": "На картинке %d ближайших",
+		"duplicate": "Такой алерт уже работает.",
+		"disabled":  "Новые алерты сейчас выключены. Сообщения из очереди могут ещё доставляться; их можно отменить в списке.",
+		"empty":     "Пока ни одного алерта", "canceled": "Алерт отменён.", "not_found": "Такого активного алерта в этом чате нет. Уже отправленное сообщение не отзывается.",
 		"mine": "Мои алерты", "mine_nearest": "Ближе всего к уровню %s", "mine_only": "До уровня %s ещё %s",
 		"mine_count": "%s из %s алертов", "mine_left": "ещё %s", "mine_gone": "убран", "mine_fired": "сработал, отправляю",
 		"mine_removed": "%s убран. Можно вернуть", "mine_restored": "%s снова в списке. Слежу дальше",
@@ -197,6 +205,25 @@ func ParseAlertTargets(data, prefix string) (coin string, first, second float64,
 		return "", 0, 0, false
 	}
 	return parts[0], first, second, true
+}
+
+// AlertSwapCallback ставить алерт на target замість алерта id; pair, як і в AlertSetCallback, може бути 0.
+func AlertSwapCallback(id int64, coin string, target, pair float64) string {
+	return alertTargetsCallback(AlertSwapPrefix+strconv.FormatInt(id, 10)+"_", coin, target, pair)
+}
+
+// ParseAlertSwap розбирає дані кнопки AlertSwapCallback.
+func ParseAlertSwap(data string) (id int64, coin string, target, pair float64, ok bool) {
+	parts := strings.Split(strings.TrimPrefix(data, AlertSwapPrefix), "_")
+	if !strings.HasPrefix(data, AlertSwapPrefix) || len(parts) != 4 ||
+		!callbackPricePattern.MatchString(parts[2]) || !callbackPricePattern.MatchString(parts[3]) {
+		return 0, "", 0, 0, false
+	}
+	id, idErr := strconv.ParseInt(parts[0], 10, 64)
+	target, targetErr := strconv.ParseFloat(parts[2], 64)
+	pair, pairErr := strconv.ParseFloat(parts[3], 64)
+	ok = idErr == nil && targetErr == nil && pairErr == nil && id > 0 && target > 0 && target != pair
+	return id, parts[1], target, pair, ok
 }
 
 // AlertUndoCallback скасовує щойно створені алерти.
@@ -328,7 +355,7 @@ type MyAlert struct {
 }
 
 // MyAlertsKeyboard прибирає або повертає алерти на місці. canCreate = false ховає дії, що ставлять алерт.
-func MyAlertsKeyboard(lang string, alerts []MyAlert, canCreate bool) *tgbotapi.InlineKeyboardMarkup {
+func MyAlertsKeyboard(lang string, alerts []MyAlert, canCreate, canInvite bool) *tgbotapi.InlineKeyboardMarkup {
 	var rows [][]tgbotapi.InlineKeyboardButton
 	if canCreate {
 		rows = append(rows, tgbotapi.NewInlineKeyboardRow(
@@ -352,6 +379,9 @@ func MyAlertsKeyboard(lang string, alerts []MyAlert, canCreate bool) *tgbotapi.I
 		size := min(perRow, len(buttons))
 		rows = append(rows, buttons[:size:size])
 		buttons = buttons[size:]
+	}
+	if canInvite {
+		rows = append(rows, tgbotapi.NewInlineKeyboardRow(inviteButton(lang)))
 	}
 	rows = append(rows, tgbotapi.NewInlineKeyboardRow(
 		tgbotapi.NewInlineKeyboardButtonData(AlertText(lang, "btn_prices"), AlertHomeCallback),

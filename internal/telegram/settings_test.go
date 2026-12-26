@@ -21,14 +21,16 @@ func TestSettingsTextsExistInEveryLanguage(t *testing.T) {
 func TestSettingsKeyboardOffersTheNextValue(t *testing.T) {
 	data := func(lang string, quiet, alerts bool) string {
 		var result []string
-		for _, row := range SettingsKeyboard(lang, "x", quiet, alerts).InlineKeyboard {
-			result = append(result, *row[0].CallbackData)
+		for _, row := range SettingsKeyboard(lang, "x", quiet, alerts, true).InlineKeyboard {
+			for _, button := range row {
+				result = append(result, *button.CallbackData)
+			}
 		}
 		return strings.Join(result, " ")
 	}
 	for got, want := range map[string]string{
-		data("ua", false, true): "digest_menu settings_quiet_on settings_lang_en alerts_list",
-		data("en", true, true):  "digest_menu settings_quiet_off settings_lang_ru alerts_list",
+		data("ua", false, true): "digest_menu settings_quiet_on settings_lang_en alerts_list invite_menu",
+		data("en", true, true):  "digest_menu settings_quiet_off settings_lang_ru alerts_list invite_menu",
 		data("ru", true, false): "digest_menu settings_quiet_off settings_lang_ua",
 	} {
 		if got != want {

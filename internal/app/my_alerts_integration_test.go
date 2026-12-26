@@ -131,13 +131,13 @@ func TestIntegrationRestoreExplainsWhatPreventsIt(t *testing.T) {
 	}
 
 	setPriceForTest(t, a, "BTCUSDT", 62274)
-	for i := range maxActivePriceAlerts {
+	for i := range basePlaces {
 		processAlertCommandForTest(t, a, 10+i, 723, fmt.Sprintf("/alerts ETH +%d", i+1))
 	}
-	if limit := tapAndReadForTest(t, a, 30, 723, "alerts_back_1"); !strings.Contains(limit.text, "Ліміт: 10") || !strings.Contains(limit.markup, "alerts_back_1") {
+	if limit := tapAndReadForTest(t, a, 30, 723, "alerts_back_1"); !strings.Contains(limit.text, "Усі місця зайняті") || !strings.Contains(limit.markup, "alerts_back_1") {
 		t.Errorf("limit: %+v", limit)
 	}
-	assertSQLCount(t, db, int(maxActivePriceAlerts), `SELECT COUNT(*) FROM price_alerts WHERE status = 'active'`)
+	assertSQLCount(t, db, int(basePlaces), `SELECT COUNT(*) FROM price_alerts WHERE status = 'active'`)
 
 	// Той самий рівень уже поставили заново.
 	tapButtonForTest(t, a, 31, 723, "alerts_del_2")
