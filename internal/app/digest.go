@@ -31,6 +31,7 @@ type subscription struct {
 	subscribed   bool
 	interval     int
 	digestMinute int
+	quietNights  bool
 }
 
 // digestAlert — алерт чату для зведення: активний або той, що спрацював після попереднього зведення.
@@ -43,8 +44,8 @@ type digestAlert struct {
 
 func (a *App) loadSubscription(ctx context.Context, db databaseExecutor, chatID int64) (subscription, error) {
 	var current subscription
-	err := db.QueryRowContext(ctx, `SELECT is_subscribed, interval_minutes, COALESCE(digest_minute, -1)
-		FROM subscribers WHERE chat_id = $1`, chatID).Scan(&current.subscribed, &current.interval, &current.digestMinute)
+	err := db.QueryRowContext(ctx, `SELECT is_subscribed, interval_minutes, COALESCE(digest_minute, -1), quiet_nights
+		FROM subscribers WHERE chat_id = $1`, chatID).Scan(&current.subscribed, &current.interval, &current.digestMinute, &current.quietNights)
 	if errors.Is(err, sql.ErrNoRows) {
 		return subscription{}, nil
 	}

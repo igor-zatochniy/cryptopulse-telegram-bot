@@ -19,6 +19,10 @@ func telegramMutationSetting(update tgbotapi.Update) string {
 		if strings.HasPrefix(query.Data, "setlang_") && apptelegram.AllowedLanguage(strings.TrimPrefix(query.Data, "setlang_")) {
 			return "language"
 		}
+		if strings.HasPrefix(query.Data, apptelegram.SettingsLanguagePrefix) &&
+			apptelegram.AllowedLanguage(strings.TrimPrefix(query.Data, apptelegram.SettingsLanguagePrefix)) {
+			return "language"
+		}
 		if strings.HasPrefix(query.Data, "int_") {
 			minutes, err := strconv.Atoi(strings.TrimPrefix(query.Data, "int_"))
 			if err == nil && minutes >= 1 && minutes <= 1440 {
@@ -28,6 +32,8 @@ func telegramMutationSetting(update tgbotapi.Update) string {
 		switch _, ok := digestMinuteFromCallback(query.Data); {
 		case query.Data == apptelegram.DigestOnCallback, query.Data == apptelegram.DigestOffCallback:
 			return "subscription"
+		case query.Data == apptelegram.SettingsQuietOnCallback, query.Data == apptelegram.SettingsQuietOffCallback:
+			return "quiet_nights"
 		case strings.HasPrefix(query.Data, apptelegram.DigestTimePrefix) && ok:
 			return "interval"
 		}

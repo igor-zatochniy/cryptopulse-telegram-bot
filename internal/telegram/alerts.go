@@ -34,7 +34,7 @@ var alertMessages = map[string]map[string]string{
 	"ua": {
 		"menu":        "За яким рівнем стежити?",
 		"menu_now":    "%s зараз %s",
-		"menu_custom": "Свій відсоток: `/alerts %s +7.5`",
+		"menu_custom": "Свій рівень: `/alerts %s +7.5`", "menu_text": "Або напиши свій рівень: `%s %s` чи `%s +7.5%%`",
 
 		"btn_up": "Коли виросте до %s", "btn_down": "Коли впаде до %s",
 		"btn_both": "Про обидва", "btn_other": "Інша монета", "btn_also": "Напиши й про %s",
@@ -53,7 +53,12 @@ var alertMessages = map[string]map[string]string{
 		"triggered_price": "Ціна на %s (Київ): *%s*", "triggered_uah": ", це %s",
 		"triggered_base": "Коли алерт ставили, було %s.", "triggered_ask": "Стежити далі?",
 
-		"passed":      "%s уже %s: рівень %s пройдено. Обери новий.",
+		"passed":    "%s уже %s: рівень %s пройдено. Обери новий.",
+		"too_far":   "*До %s дуже далеко*\nПеревір число або обери рівень.",
+		"uah_level": "%s за курсом НБУ %s — це %s.",
+		"no_uah":    "Зараз немає курсу гривні. Напиши рівень у доларах.",
+		"help":      "Напиши монету й ціну", "help_note": "Я стежу за BTC, ETH, SOL і BNB та напишу, коли ціна дійде до твого рівня.",
+		"help_price": "до ціни", "help_percent": "на відсоток від ціни зараз", "help_coin": "курс і готові рівні",
 		"undone":      "Скасовано. За цим рівнем більше не стежу.",
 		"undone_both": "Скасовано. За цими рівнями більше не стежу.",
 		"invalid":     "Формат: `/alerts BTC +7.5`. Монети: BTC, ETH, SOL, BNB. Зростання: 0.01–1000%; падіння: 0.01–99.99%. До двох знаків після крапки.",
@@ -69,7 +74,7 @@ var alertMessages = map[string]map[string]string{
 	"en": {
 		"menu":        "Which level should I watch?",
 		"menu_now":    "%s is at %s now",
-		"menu_custom": "Your own percentage: `/alerts %s +7.5`",
+		"menu_custom": "Your own level: `/alerts %s +7.5`", "menu_text": "Or send your own level: `%s %s` or `%s +7.5%%`",
 
 		"btn_up": "When it rises to %s", "btn_down": "When it falls to %s",
 		"btn_both": "Tell me about both", "btn_other": "Another coin", "btn_also": "Also tell me at %s",
@@ -88,7 +93,12 @@ var alertMessages = map[string]map[string]string{
 		"triggered_price": "Price at %s (Kyiv): *%s*", "triggered_uah": ", that is %s",
 		"triggered_base": "It was %s when the alert was set.", "triggered_ask": "Keep watching?",
 
-		"passed":      "%s is already at %s: the %s level is behind. Pick a new one.",
+		"passed":    "%s is already at %s: the %s level is behind. Pick a new one.",
+		"too_far":   "*%s is very far away*\nCheck the number or pick a level.",
+		"uah_level": "%s at the NBU rate of %s is %s.",
+		"no_uah":    "There is no hryvnia rate right now. Send the level in dollars.",
+		"help":      "Send a coin and a price", "help_note": "I watch BTC, ETH, SOL and BNB and write when the price reaches your level.",
+		"help_price": "at a price", "help_percent": "at a percentage from the price now", "help_coin": "the price and ready levels",
 		"undone":      "Canceled. I no longer watch this level.",
 		"undone_both": "Canceled. I no longer watch these levels.",
 		"invalid":     "Format: `/alerts BTC +7.5`. Coins: BTC, ETH, SOL, BNB. Rise: 0.01–1000%; fall: 0.01–99.99%. Up to two decimal places.",
@@ -104,7 +114,7 @@ var alertMessages = map[string]map[string]string{
 	"ru": {
 		"menu":        "За каким уровнем следить?",
 		"menu_now":    "%s сейчас %s",
-		"menu_custom": "Свой процент: `/alerts %s +7.5`",
+		"menu_custom": "Свой уровень: `/alerts %s +7.5`", "menu_text": "Или напиши свой уровень: `%s %s` или `%s +7.5%%`",
 
 		"btn_up": "Когда вырастет до %s", "btn_down": "Когда упадёт до %s",
 		"btn_both": "Про оба", "btn_other": "Другая монета", "btn_also": "Напиши и про %s",
@@ -123,7 +133,12 @@ var alertMessages = map[string]map[string]string{
 		"triggered_price": "Цена на %s (Киев): *%s*", "triggered_uah": ", это %s",
 		"triggered_base": "Когда алерт ставили, было %s.", "triggered_ask": "Следить дальше?",
 
-		"passed":      "%s уже %s: уровень %s пройден. Выбери новый.",
+		"passed":    "%s уже %s: уровень %s пройден. Выбери новый.",
+		"too_far":   "*До %s очень далеко*\nПроверь число или выбери уровень.",
+		"uah_level": "%s по курсу НБУ %s — это %s.",
+		"no_uah":    "Сейчас нет курса гривны. Напиши уровень в долларах.",
+		"help":      "Напиши монету и цену", "help_note": "Я слежу за BTC, ETH, SOL и BNB и напишу, когда цена дойдёт до твоего уровня.",
+		"help_price": "до цены", "help_percent": "на процент от цены сейчас", "help_coin": "курс и готовые уровни",
 		"undone":      "Отменено. За этим уровнем больше не слежу.",
 		"undone_both": "Отменено. За этими уровнями больше не слежу.",
 		"invalid":     "Формат: `/alerts BTC +7.5`. Монеты: BTC, ETH, SOL, BNB. Рост: 0.01–1000%; падение: 0.01–99.99%. До двух знаков после точки.",
@@ -352,6 +367,18 @@ func AlertCanceledKeyboard(lang, coin string) *tgbotapi.InlineKeyboardMarkup {
 		tgbotapi.NewInlineKeyboardButtonData(AlertText(lang, "btn_pick"), AlertCoinPrefix+coin),
 		alertListButton(lang),
 	))
+	return &keyboard
+}
+
+// HelpKeyboard — куди перейти, якщо писати не хочеться.
+func HelpKeyboard(lang string) *tgbotapi.InlineKeyboardMarkup {
+	keyboard := tgbotapi.NewInlineKeyboardMarkup(
+		tgbotapi.NewInlineKeyboardRow(
+			tgbotapi.NewInlineKeyboardButtonData(AlertText(lang, "btn_new"), AlertCoinPrefix+AlertCoins[0]),
+			tgbotapi.NewInlineKeyboardButtonData(AlertText(lang, "btn_prices"), AlertHomeCallback),
+		),
+		tgbotapi.NewInlineKeyboardRow(settingsButton(lang)),
+	)
 	return &keyboard
 }
 

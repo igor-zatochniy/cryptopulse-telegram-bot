@@ -15,7 +15,7 @@ type messageCard struct {
 	// Caption — підпис під карткою; порожній означає, що підходить повний текст повідомлення.
 	Caption string     `json:"caption,omitempty"`
 	Card    cards.Card `json:"card"`
-	// silent не зберігається в черзі: про звук вирішує вид повідомлення.
+	// silent не зберігається в черзі: про звук вирішуємо під час відправлення.
 	silent bool
 }
 

@@ -72,6 +72,10 @@ func TestNotificationSendRetryDelayLimitsPossibleDuplicates(t *testing.T) {
 
 func TestTelegramUpdateNeedsProcessing(t *testing.T) {
 	text := tgbotapi.Update{Message: &tgbotapi.Message{Text: "private text", Chat: &tgbotapi.Chat{ID: 1}}}
+	private := func(message tgbotapi.Message) tgbotapi.Update {
+		message.Chat = &tgbotapi.Chat{ID: 1, Type: "private"}
+		return tgbotapi.Update{Message: &message}
+	}
 	command := textCommandUpdate("/price")
 	migration := tgbotapi.Update{Message: &tgbotapi.Message{Chat: &tgbotapi.Chat{ID: -1}, MigrateToChatID: -1001}}
 	callback := tgbotapi.Update{CallbackQuery: &tgbotapi.CallbackQuery{ID: "1", Data: "refresh_price"}}
@@ -80,7 +84,7 @@ func TestTelegramUpdateNeedsProcessing(t *testing.T) {
 		update tgbotapi.Update
 		want   bool
 	}{
-		"plain text": {text, false}, "edited message": {edited, false}, "empty": {tgbotapi.Update{}, false},
+		"plain text": {text, false}, "private text": {private(tgbotapi.Message{Text: "btc 55000"}), true}, "sticker": {private(tgbotapi.Message{}), false}, "edited message": {edited, false}, "empty": {tgbotapi.Update{}, false},
 		"command": {command, true}, "callback": {callback, true}, "group upgrade": {migration, true},
 	} {
 		if got := telegramUpdateNeedsProcessing(test.update); got != test.want {

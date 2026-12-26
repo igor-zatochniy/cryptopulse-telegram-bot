@@ -88,12 +88,12 @@ func TestUAHRateIsRefreshedAtKyivMidnightAndExpires(t *testing.T) {
 func TestStartCardShowsOfficialDollarRate(t *testing.T) {
 	now := time.Now().UTC()
 	a := newCardTestApp(now)
-	quotes := a.startScreen("ua", now).card.Card.Quotes
+	quotes := a.startScreen(1, "ua", now).card.Card.Quotes
 	if last := quotes[len(quotes)-1]; last.Coin != "USD" || !last.InUAH || last.Price != 45.74 || last.Change != nil {
 		t.Errorf("dollar quote: %+v", last)
 	}
 	delete(a.priceCache.store, uahRateSymbol)
-	card := a.startScreen("ua", now).card.Card
+	card := a.startScreen(1, "ua", now).card.Card
 	if card.UAHRate != 0 || len(card.Quotes) != len(quotes)-1 {
 		t.Errorf("card without a rate: rate %v, %d quotes", card.UAHRate, len(card.Quotes))
 	}
@@ -103,8 +103,15 @@ func TestLevelsHintNamesSelectedCoin(t *testing.T) {
 	now := time.Now().UTC()
 	a := newScreenTestApp(now)
 	for _, lang := range []string{"ua", "en", "ru"} {
-		if got := a.alertLevelsScreen(lang, "ETHUSDT", "", now).text; !strings.Contains(got, "`/alerts ETH +7.5`") {
+		if got := a.alertLevelsScreen(1, lang, "ETHUSDT", "", now).text; !strings.Contains(got, "`eth 1900`") || !strings.Contains(got, "`eth +7.5%`") {
 			t.Errorf("%s hint:\n%s", lang, got)
+		}
+		// У групі бот бачить лише команди.
+		if got := a.alertLevelsScreen(-1, lang, "ETHUSDT", "", now).text; !strings.Contains(got, "`/alerts ETH +7.5`") || strings.Contains(got, "`eth ") {
+			t.Errorf("%s group hint:\n%s", lang, got)
+		}
+		if got := a.startScreen(-1, lang, now).text; strings.Contains(got, "`btc ") {
+			t.Errorf("%s group start:\n%s", lang, got)
 		}
 	}
 }

@@ -407,6 +407,10 @@ func (a *App) processNotificationJob(ctx context.Context, job NotificationJob) {
 		keyboard = apptelegram.DigestKeyboard(job.Lang, a.priceAlertsEnabled)
 	}
 
+	settingsCtx, settingsCancel := context.WithTimeout(ctx, workers.NotificationSubscriptionCheckTimeout)
+	silent := a.silentDelivery(settingsCtx, job, time.Now())
+	settingsCancel()
+
 	claimCtx, claimCancel := context.WithTimeout(ctx, workers.NotificationClaimValidationTimeout)
 	err = a.ensureNotificationJobClaimCurrent(claimCtx, job)
 	claimCancel()
@@ -420,7 +424,7 @@ func (a *App) processNotificationJob(ctx context.Context, job NotificationJob) {
 		return
 	}
 
-	sentMessageID, err := a.sendNotification(job, keyboard)
+	sentMessageID, err := a.sendNotification(job, keyboard, silent)
 	if err != nil {
 		errorType := "transient"
 		safeErr := a.safeTelegramError(err)
@@ -501,17 +505,17 @@ func (a *App) processNotificationJob(ctx context.Context, job NotificationJob) {
 	observeNotificationDelivery(job, "sent")
 }
 
-func (a *App) sendNotification(job NotificationJob, keyboard *tgbotapi.InlineKeyboardMarkup) (int, error) {
+func (a *App) sendNotification(job NotificationJob, keyboard *tgbotapi.InlineKeyboardMarkup, silent bool) (int, error) {
 	text := notificationMessageForDelivery(job, time.Now().UTC())
 	if card := decodeMessageCard(job.Card); card != nil {
-		card.silent = job.Digest
+		card.silent = silent
 		if messageID, handled, err := a.sendCard(job.ChatID, 0, card, text, keyboard); handled {
 			return messageID, err
 		}
 	}
 	msg := tgbotapi.NewMessage(job.ChatID, text)
 	msg.ParseMode = "Markdown"
-	msg.DisableNotification = job.Digest
+	msg.DisableNotification = silent
 	if keyboard != nil {
 		msg.ReplyMarkup = keyboard
 	}

@@ -49,11 +49,11 @@ func plainSpaces(text string) string { return strings.ReplaceAll(text, "\u00a0",
 
 func TestStartScreenOffersOneTapAlertAtShownPrice(t *testing.T) {
 	now := time.Date(2026, time.December, 25, 12, 0, 0, 0, time.UTC)
-	got := newScreenTestApp(now).startScreen("ua", now.Add(5*time.Second))
+	got := newScreenTestApp(now).startScreen(1, "ua", now.Add(5*time.Second))
 	want := "*BTC зараз $62 274*\n2 848 431 ₴ · ▲ 1.84% за добу\n\n" +
 		"ETH $1 720 · ▼ 0.62%\nSOL $142.10 · 0.00%\nBNB $571.20\n🕒 _Дані станом на 12:00:00 (Київ)_\n\n" +
-		"*Написати, коли BTC зрушить на 5%?*\nПеревіряю ціни кожні 15 секунд.\n\n" +
-		"Зведення раз на день: /subscribe\nМова · Language: /language"
+		"*Написати, коли BTC зрушить на 5%?*\nПеревіряю ціни кожні 15 секунд.\nАбо напиши свою ціну: `btc 69000`\n\n" +
+		"Зведення раз на день, мова · Language: /settings"
 	if plainSpaces(got.text) != want {
 		t.Errorf("start text:\n%s\nwant:\n%s", plainSpaces(got.text), want)
 	}
@@ -67,12 +67,12 @@ func TestStartScreenWithoutAlertsOrPrices(t *testing.T) {
 	a := newScreenTestApp(now)
 	a.priceAlertsEnabled = false
 	for _, lang := range []string{"ua", "en", "ru"} {
-		if got := a.startScreen(lang, now); strings.Contains(keyboardData(got.keyboard), "alerts_") || strings.Contains(got.text, "%!") {
+		if got := a.startScreen(1, lang, now); strings.Contains(keyboardData(got.keyboard), "alerts_") || strings.Contains(got.text, "%!") {
 			t.Errorf("%s start with disabled alerts: %+v", lang, got)
 		}
 	}
 	empty := &App{priceCache: &PriceCache{store: make(map[string]PriceEntry)}, kyivLoc: time.UTC, priceAlertsEnabled: true}
-	if got := empty.startScreen("ua", now); keyboardData(got.keyboard) != "alerts_home" || !strings.Contains(got.text, "Збираю свіжі ціни") {
+	if got := empty.startScreen(1, "ua", now); keyboardData(got.keyboard) != "alerts_home" || !strings.Contains(got.text, "Збираю свіжі ціни") {
 		t.Errorf("start without prices: %+v", got)
 	}
 }
@@ -93,7 +93,7 @@ func TestStalePricesAreMarkedAndLoseDailyChange(t *testing.T) {
 	if !strings.Contains(stale, "⚠️ BTC *$62 274*\n") || strings.Contains(stale, "▲") || strings.Contains(stale, "₴") || strings.Contains(stale, "Зміна за 24 години") {
 		t.Errorf("stale prices:\n%s", stale)
 	}
-	if got := a.startScreen("ua", now.Add(2*time.Minute)); !strings.Contains(got.text, "застаріла") {
+	if got := a.startScreen(1, "ua", now.Add(2*time.Minute)); !strings.Contains(got.text, "застаріла") {
 		t.Errorf("stale start is not marked:\n%s", got.text)
 	}
 }

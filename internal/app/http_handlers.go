@@ -300,11 +300,20 @@ func (a *App) handleWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !telegramUpdateNeedsProcessing(update) {
-		// Бот не реагує на звичайні повідомлення, тому їхній текст не зберігаємо.
+		// На повідомлення в групах бот не реагує, тому їхній текст не зберігаємо.
 		appmetrics.WebhookUpdatesTotal.WithLabelValues("ignored").Inc()
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("OK"))
 		return
+	}
+
+	if isPrivateText(update.Message) {
+		if payload, err = storedTextUpdate(update); err != nil {
+			appmetrics.WebhookUpdatesTotal.WithLabelValues("persist_error").Inc()
+			slog.Error("failed to encode text request", "update_id", update.UpdateID, "error", err)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
 	}
 
 	inserted, err := a.saveTelegramUpdate(r.Context(), update, payload)

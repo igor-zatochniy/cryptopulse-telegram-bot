@@ -435,7 +435,7 @@ func TestIntegrationPriceAlertMenuPreservesCommandsAcrossLanguages(t *testing.T)
 			if err := json.Unmarshal([]byte(request.Form.Get("commands")), &commands); err != nil {
 				t.Fatal(err)
 			}
-			if len(commands) != 2 || commands[0].Command != "custom" || commands[1].Command != "alerts" {
+			if len(commands) != 4 || commands[0].Command != "custom" || commands[1].Command != "alerts" || commands[2].Command != "settings" {
 				t.Fatalf("unexpected menu: %+v", commands)
 			}
 			languages[request.Form.Get("language_code")] = true
@@ -444,7 +444,7 @@ func TestIntegrationPriceAlertMenuPreservesCommandsAcrossLanguages(t *testing.T)
 		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
 	})}
 	app := &App{bot: bot, priceAlertsEnabled: true}
-	app.syncPriceAlertMenu(context.Background())
+	app.syncCommandMenu(context.Background())
 	for _, lang := range []string{"", "uk", "en", "ru"} {
 		if !languages[lang] {
 			t.Errorf("menu missing language %q", lang)

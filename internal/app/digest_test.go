@@ -110,6 +110,7 @@ func TestDigestCallbacksFollowSubscriptionOrder(t *testing.T) {
 	for data, want := range map[string]string{
 		"digest_on": "subscription", "digest_off": "subscription", "digest_at_540": "interval",
 		"digest_at_0": "interval", "digest_at_541": "interval",
+		"settings_quiet_on": "quiet_nights", "settings_quiet_off": "quiet_nights", "settings_lang_en": "language", "settings_lang_de": "", "settings_menu": "",
 		"digest_at_1440": "", "digest_at_x": "", "digest_menu": "", "digest_often": "", "digest_hours": "",
 	} {
 		if got := telegramMutationSetting(tgbotapi.Update{CallbackQuery: &tgbotapi.CallbackQuery{
