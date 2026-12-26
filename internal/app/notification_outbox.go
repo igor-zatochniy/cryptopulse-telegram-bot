@@ -92,16 +92,32 @@ func (a *App) createCronNotificationJobs(ctx context.Context) (int, error) {
 		_ = tx.Rollback()
 	}()
 
+	var claimedAt time.Time
+	if err := tx.QueryRowContext(dbCtx, `SELECT NOW()`).Scan(&claimedAt); err != nil {
+		appmetrics.DBOperationsTotal.WithLabelValues("create_notification_jobs", "error").Inc()
+		return 0, err
+	}
+
+	// Хвилину доби за Києвом рахує Go: назва часового поясу в PostgreSQL залежить від версії tzdata.
+	// Зведення без свіжих цін чекає наступного виклику cron. Час порівнюємо за показами годинника: у ніч переведення
+	// година з 03:00 повторюється, але зведення приходить один раз.
+	clockChangedAt, clockShift := a.kyivClockChange(claimedAt)
 	rows, err := tx.QueryContext(dbCtx, `WITH claim_clock AS (
 		SELECT NOW() AS claimed_at
 	), due AS (
 		SELECT s.chat_id,
 		       COALESCE(s.language_code, 'ua') AS language_code,
+		       s.digest_minute IS NOT NULL AS digest,
 		       claim_clock.claimed_at
 		FROM subscribers AS s
 		CROSS JOIN claim_clock
 		WHERE s.is_subscribed = TRUE
-		AND date_trunc('minute', COALESCE(s.last_sent, TIMESTAMPTZ 'epoch')) <= date_trunc('minute', claim_clock.claimed_at) - (COALESCE(s.interval_minutes, 60) * INTERVAL '1 minute')
+		AND CASE WHEN s.digest_minute IS NULL
+			THEN date_trunc('minute', COALESCE(s.last_sent, TIMESTAMPTZ 'epoch')) <= date_trunc('minute', claim_clock.claimed_at) - (COALESCE(s.interval_minutes, 60) * INTERVAL '1 minute')
+			ELSE $3::boolean AND MOD($2::int - s.digest_minute + 1440, 1440) <= $4::int
+				AND date_trunc('minute', s.last_sent) + (CASE WHEN s.last_sent < $5::timestamptz THEN $6::int ELSE 0 END) * INTERVAL '1 second'
+					< date_trunc('minute', claim_clock.claimed_at) - MOD($2::int - s.digest_minute + 1440, 1440) * INTERVAL '1 minute'
+		END
 		AND (s.cron_claimed_until IS NULL OR s.cron_claimed_until < claim_clock.claimed_at)
 		AND (s.delivery_suspended_until IS NULL OR s.delivery_suspended_until <= claim_clock.claimed_at)
 		AND NOT EXISTS (
@@ -119,9 +135,10 @@ func (a *App) createCronNotificationJobs(ctx context.Context) (int, error) {
 		SET cron_claimed_until = due.claimed_at + INTERVAL '15 minute'
 		FROM due
 		WHERE s.chat_id = due.chat_id
-		RETURNING s.chat_id, due.language_code, due.claimed_at
+		RETURNING s.chat_id, due.language_code, due.digest, due.claimed_at
 	)
-	SELECT chat_id, language_code, claimed_at FROM claimed`, workers.CronBatchLimit)
+	SELECT chat_id, language_code, digest, claimed_at FROM claimed`,
+		workers.CronBatchLimit, a.kyivMinute(claimedAt), a.pricesFresh(time.Now().UTC()), digestCatchUpMinutes, clockChangedAt, clockShift)
 	if err != nil {
 		appmetrics.DBOperationsTotal.WithLabelValues("create_notification_jobs", "error").Inc()
 		return 0, err
@@ -131,13 +148,14 @@ func (a *App) createCronNotificationJobs(ctx context.Context) (int, error) {
 	type rowData struct {
 		chatID int64
 		lang   string
+		digest bool
 		at     time.Time
 	}
 
 	var dueRows []rowData
 	for rows.Next() {
 		var r rowData
-		if err := rows.Scan(&r.chatID, &r.lang, &r.at); err != nil {
+		if err := rows.Scan(&r.chatID, &r.lang, &r.digest, &r.at); err != nil {
 			appmetrics.DBOperationsTotal.WithLabelValues("create_notification_jobs", "error").Inc()
 			return 0, err
 		}
@@ -148,22 +166,43 @@ func (a *App) createCronNotificationJobs(ctx context.Context) (int, error) {
 		return 0, err
 	}
 
+	var digestChatIDs []int64
+	for _, due := range dueRows {
+		if due.digest {
+			digestChatIDs = append(digestChatIDs, due.chatID)
+		}
+	}
+	digestAlerts, err := a.loadDigestAlerts(dbCtx, tx, digestChatIDs)
+	if err != nil {
+		appmetrics.DBOperationsTotal.WithLabelValues("create_notification_jobs", "error").Inc()
+		return 0, err
+	}
+
 	chatIDs := make([]int64, 0, len(dueRows))
 	languages := make([]string, 0, len(dueRows))
 	texts := make([]string, 0, len(dueRows))
 	scheduledAt := make([]time.Time, 0, len(dueRows))
+	encodedCards := make([]string, 0, len(dueRows))
+	digests := make([]bool, 0, len(dueRows))
 	for _, due := range dueRows {
-		pricesTextLocal := a.getFormattedPricesFromCache(due.lang)
-		header := fmt.Sprintf(
-			apptelegram.Text(due.lang, "alert_hdr"),
-			a.formatScheduledNotificationTime(due.at),
-		)
-		text := fmt.Sprintf("%s\n\n%s", header, pricesTextLocal)
+		var text, card string
+		if due.digest {
+			digest := a.digestScreen(due.lang, digestAlerts[due.chatID], due.at)
+			text, card = digest.text, digest.card.encode()
+		} else {
+			header := fmt.Sprintf(
+				apptelegram.Text(due.lang, "alert_hdr"),
+				a.formatScheduledNotificationTime(due.at),
+			)
+			text = fmt.Sprintf("%s\n\n%s", header, a.getFormattedPricesFromCache(due.lang))
+		}
 
 		chatIDs = append(chatIDs, due.chatID)
 		languages = append(languages, due.lang)
 		texts = append(texts, text)
 		scheduledAt = append(scheduledAt, due.at)
+		encodedCards = append(encodedCards, card)
+		digests = append(digests, due.digest)
 	}
 
 	// Один запит на пачку: час транзакції не залежить від кількості одержувачів.
@@ -176,15 +215,20 @@ func (a *App) createCronNotificationJobs(ctx context.Context) (int, error) {
 				message_text,
 				scheduled_at,
 				status,
-				next_attempt_at
+				next_attempt_at,
+				card,
+				digest
 			)
-			SELECT due.chat_id, due.language_code, due.message_text, due.scheduled_at, 'pending', due.scheduled_at
-			FROM unnest($1::bigint[], $2::text[], $3::text[], $4::timestamptz[])
-				AS due(chat_id, language_code, message_text, scheduled_at)`,
+			SELECT due.chat_id, due.language_code, due.message_text, due.scheduled_at, 'pending', due.scheduled_at,
+			       NULLIF(due.card, '')::jsonb, due.digest
+			FROM unnest($1::bigint[], $2::text[], $3::text[], $4::timestamptz[], $5::text[], $6::boolean[])
+				AS due(chat_id, language_code, message_text, scheduled_at, card, digest)`,
 			chatIDs,
 			languages,
 			texts,
 			scheduledAt,
+			encodedCards,
+			digests,
 		); err != nil {
 			appmetrics.DBOperationsTotal.WithLabelValues("create_notification_jobs", "error").Inc()
 			return 0, err
@@ -281,7 +325,7 @@ func (a *App) claimPendingNotificationJob(ctx context.Context) (*NotificationJob
 			OR nj.claimed_until < NOW()
 		)
 		RETURNING nj.id, nj.chat_id, nj.language_code, nj.message_text, nj.claim_token::text, nj.scheduled_at, nj.attempts,
-		          nj.kind, COALESCE(nj.price_alert_id, 0), COALESCE(nj.card::text, '')
+		          nj.kind, COALESCE(nj.price_alert_id, 0), COALESCE(nj.card::text, ''), nj.digest
 	`, workers.PostgresInterval(workers.NotificationJobClaimWindow), candidate.id).Scan(
 			&job.ID,
 			&job.ChatID,
@@ -293,6 +337,7 @@ func (a *App) claimPendingNotificationJob(ctx context.Context) (*NotificationJob
 			&job.Kind,
 			&job.PriceAlertID,
 			&job.Card,
+			&job.Digest,
 		)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
@@ -355,8 +400,11 @@ func (a *App) processNotificationJob(ctx context.Context, job NotificationJob) {
 	}
 
 	keyboard := apptelegram.RefreshKeyboard(job.Lang)
-	if job.Kind == notificationPriceAlert {
+	switch {
+	case job.Kind == notificationPriceAlert:
 		keyboard = a.triggeredAlertKeyboard(ctx, job)
+	case job.Digest:
+		keyboard = apptelegram.DigestKeyboard(job.Lang, a.priceAlertsEnabled)
 	}
 
 	claimCtx, claimCancel := context.WithTimeout(ctx, workers.NotificationClaimValidationTimeout)
@@ -456,12 +504,14 @@ func (a *App) processNotificationJob(ctx context.Context, job NotificationJob) {
 func (a *App) sendNotification(job NotificationJob, keyboard *tgbotapi.InlineKeyboardMarkup) (int, error) {
 	text := notificationMessageForDelivery(job, time.Now().UTC())
 	if card := decodeMessageCard(job.Card); card != nil {
+		card.silent = job.Digest
 		if messageID, handled, err := a.sendCard(job.ChatID, 0, card, text, keyboard); handled {
 			return messageID, err
 		}
 	}
 	msg := tgbotapi.NewMessage(job.ChatID, text)
 	msg.ParseMode = "Markdown"
+	msg.DisableNotification = job.Digest
 	if keyboard != nil {
 		msg.ReplyMarkup = keyboard
 	}

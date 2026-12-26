@@ -51,9 +51,10 @@ func (a *App) processTelegramUpdateWithDB(
 				return
 			}
 
-			if _, err := db.ExecContext(ctx, `INSERT INTO subscribers (chat_id, interval_minutes, last_sent, language_code, is_subscribed)
-                     VALUES ($1, 60, NOW() - INTERVAL '2 minute', $2, FALSE)
-                     ON CONFLICT (chat_id) DO UPDATE SET language_code = EXCLUDED.language_code`, chatID, newLang); err != nil {
+			if _, err := db.ExecContext(ctx, `INSERT INTO subscribers (chat_id, interval_minutes, last_sent, language_code, is_subscribed, digest_minute)
+                     VALUES ($1, $3, NOW(), $2, FALSE, $4)
+                     ON CONFLICT (chat_id) DO UPDATE SET language_code = EXCLUDED.language_code`,
+				chatID, newLang, digestIntervalMinutes, apptelegram.DefaultDigestMinute); err != nil {
 				appmetrics.DBOperationsTotal.WithLabelValues("set_language", "error").Inc()
 				slog.Error(
 					"failed to save language settings",
@@ -77,6 +78,9 @@ func (a *App) processTelegramUpdateWithDB(
 		if strings.HasPrefix(data, "alerts_") {
 			return a.handlePriceAlertCallback(ctx, db, update, lang)
 		}
+		if strings.HasPrefix(data, apptelegram.DigestPrefix) {
+			return a.handleDigestCallback(ctx, db, update.CallbackQuery, lang)
+		}
 
 		if strings.HasPrefix(data, "int_") {
 			minutes, err := strconv.Atoi(data[4:])
@@ -93,7 +97,7 @@ func (a *App) processTelegramUpdateWithDB(
 				return
 			}
 
-			result, err := db.ExecContext(ctx, "UPDATE subscribers SET interval_minutes = $1, last_sent = NOW() WHERE chat_id = $2 AND is_subscribed = TRUE", minutes, chatID)
+			result, err := db.ExecContext(ctx, "UPDATE subscribers SET interval_minutes = $1, digest_minute = NULL, last_sent = NOW() WHERE chat_id = $2 AND is_subscribed = TRUE", minutes, chatID)
 			if err != nil {
 				appmetrics.DBOperationsTotal.WithLabelValues("update_interval", "error").Inc()
 				slog.Error(
@@ -132,14 +136,10 @@ func (a *App) processTelegramUpdateWithDB(
 			}
 
 			appmetrics.DBOperationsTotal.WithLabelValues("update_interval", "success").Inc()
-			unit := apptelegram.Text(lang, "unit_m")
-			val := minutes
-			if minutes >= 60 {
-				unit = apptelegram.Text(lang, "unit_h")
-				val = minutes / 60
-			}
 			a.acknowledgeCallback(ctx, callbackID)
-			a.sendSafeMessage(ctx, chatID, fmt.Sprintf(apptelegram.Text(lang, "interval_set"), val, unit), nil)
+			a.replaceScreen(ctx, update.CallbackQuery.Message, screen{
+				text: fmt.Sprintf(apptelegram.Text(lang, "interval_set"), apptelegram.FormatInterval(lang, minutes)), keyboard: apptelegram.IntervalSetKeyboard(lang),
+			})
 			return
 		}
 
@@ -171,21 +171,22 @@ func (a *App) processTelegramUpdateWithDB(
 	case "language":
 		a.sendSafeMessage(ctx, chatID, apptelegram.Text(lang, "lang_sel"), apptelegram.LanguageKeyboard())
 	case "subscribe":
-		if _, err := db.ExecContext(ctx, `INSERT INTO subscribers (chat_id, interval_minutes, last_sent, language_code, is_subscribed)
-                 VALUES ($1, 60, NOW() - INTERVAL '2 minute', $2, TRUE)
-                 ON CONFLICT (chat_id) DO UPDATE SET
-                     interval_minutes = COALESCE(subscribers.interval_minutes, EXCLUDED.interval_minutes),
-                     last_sent = COALESCE(subscribers.last_sent, EXCLUDED.last_sent),
-                     language_code = EXCLUDED.language_code,
-                     is_subscribed = TRUE,
-                     delivery_suspended_until = NULL`, chatID, lang); err != nil {
+		if err := a.subscribe(ctx, db, chatID, lang); err != nil {
 			appmetrics.DBOperationsTotal.WithLabelValues("subscribe", "error").Inc()
 			slog.Error("subscriber activation failed", "chat_id", chatID, "error", err)
 			a.sendSafeMessage(ctx, chatID, apptelegram.Text(lang, "db_err"), nil)
 			return err
 		}
 		appmetrics.DBOperationsTotal.WithLabelValues("subscribe", "success").Inc()
-		a.sendSafeMessage(ctx, chatID, apptelegram.Text(lang, "subscribe"), nil)
+		reply, err := a.subscriptionScreen(ctx, db, chatID, lang)
+		if err != nil {
+			return err
+		}
+		// Перше зведення прийде лише у вибраний час, тому одразу показуємо, який воно має вигляд.
+		if now := time.Now().UTC(); a.pricesFresh(now) {
+			reply.card = a.digestCard(lang, reply.text, now)
+		}
+		a.sendScreen(ctx, chatID, reply)
 	case "unsubscribe":
 		if err := a.unsubscribe(ctx, db, chatID); err != nil {
 			appmetrics.DBOperationsTotal.WithLabelValues("unsubscribe", "error").Inc()
@@ -194,23 +195,15 @@ func (a *App) processTelegramUpdateWithDB(
 			return err
 		}
 		appmetrics.DBOperationsTotal.WithLabelValues("unsubscribe", "success").Inc()
-		a.sendSafeMessage(ctx, chatID, apptelegram.Text(lang, "unsubscribe"), nil)
-		if a.priceAlertsEnabled {
-			a.sendSafeMessage(ctx, chatID, apptelegram.AlertText(lang, "independent"), nil)
-		}
-	case "interval":
-		subscribed, err := a.isSubscribedWithDB(ctx, db, chatID)
+		a.sendScreen(ctx, chatID, a.subscriptionOffScreen(lang))
+	case "interval", "time":
+		reply, err := a.scheduleCommandScreen(ctx, db, chatID, lang, strings.TrimSpace(update.Message.CommandArguments()))
 		if err != nil {
-			slog.Error("failed to check subscription status before interval menu", "chat_id", chatID, "error", err)
+			slog.Error("failed to process schedule settings", "chat_id", chatID, "error", err)
 			a.sendSafeMessage(ctx, chatID, apptelegram.Text(lang, "db_err"), nil)
 			return err
 		}
-		if !subscribed {
-			a.sendSafeMessage(ctx, chatID, apptelegram.Text(lang, "subscribe_first"), nil)
-			return
-		}
-
-		a.sendSafeMessage(ctx, chatID, apptelegram.Text(lang, "interval_m"), apptelegram.IntervalKeyboard(lang))
+		a.sendScreen(ctx, chatID, reply)
 	case "price":
 		prices := a.getFormattedPricesFromCache(lang)
 		text := fmt.Sprintf(apptelegram.Text(lang, "price_hdr")+"\n\n%s", prices)

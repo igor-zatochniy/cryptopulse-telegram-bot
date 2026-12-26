@@ -55,6 +55,7 @@ func (a *App) sendCard(chatID int64, messageID int, card *messageCard, text stri
 	if messageID == 0 {
 		photo := tgbotapi.NewPhoto(chatID, file)
 		photo.Caption, photo.ParseMode = caption, "Markdown"
+		photo.DisableNotification = card.silent
 		if markup != nil {
 			photo.ReplyMarkup = markup
 		}

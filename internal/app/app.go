@@ -105,7 +105,9 @@ func (c *PriceCache) History(symbol string, now time.Time) PriceHistory {
 }
 
 type NotificationJob struct {
-	Kind         string
+	Kind string
+	// Digest — зведення раз на день: надходить без звуку й має власні кнопки.
+	Digest       bool
 	Card         string
 	PriceAlertID int64
 	ID           int64

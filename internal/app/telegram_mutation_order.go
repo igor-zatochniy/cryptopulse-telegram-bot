@@ -25,12 +25,22 @@ func telegramMutationSetting(update tgbotapi.Update) string {
 				return "interval"
 			}
 		}
+		switch _, ok := digestMinuteFromCallback(query.Data); {
+		case query.Data == apptelegram.DigestOnCallback, query.Data == apptelegram.DigestOffCallback:
+			return "subscription"
+		case strings.HasPrefix(query.Data, apptelegram.DigestTimePrefix) && ok:
+			return "interval"
+		}
 		return ""
 	}
 	if update.Message != nil {
 		switch update.Message.Command() {
 		case "subscribe", "unsubscribe":
 			return "subscription"
+		case "interval", "time":
+			if _, ok := apptelegram.ParseDigestTime(strings.TrimSpace(update.Message.CommandArguments())); ok {
+				return "interval"
+			}
 		}
 	}
 	return ""

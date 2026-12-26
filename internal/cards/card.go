@@ -26,6 +26,8 @@ const (
 	Triggered Kind = "triggered"
 	// Mine — активні алерти чату та відстань до кожного рівня.
 	Mine Kind = "mine"
+	// Digest — ціни всіх монет і зміна за добу раз на день.
+	Digest Kind = "digest"
 )
 
 // Quote — стовпчик з ціною іншої монети під графіком.
@@ -72,9 +74,10 @@ type Card struct {
 	Ranges  []telegram.AlertRange `json:"ranges,omitempty"`
 	Quotes  []Quote               `json:"quotes,omitempty"`
 	Alerts  []Alert               `json:"alerts,omitempty"`
-	// Bot і Time — підпис унизу картки.
+	// Bot і Time — підпис унизу картки; на Digest Time стоїть у заголовку, а внизу — Date.
 	Bot  string `json:"bot,omitempty"`
 	Time string `json:"time,omitempty"`
+	Date string `json:"date,omitempty"`
 }
 
 var (
@@ -96,9 +99,9 @@ const (
 )
 
 var labels = map[string]map[string]string{
-	"ua": {"now": "%s зараз", "day": "%s за добу", "watching": "Стежу за %s", "level": "твій рівень %s", "per": "%s за 1 %s", "month": "30 днів", "current": "зараз", "nbu": "курс НБУ", "at": "зараз %s", "left": "ще %s", "removed": "прибрано", "fired": "спрацював"},
-	"en": {"now": "%s now", "day": "%s in 24 h", "watching": "Watching %s", "level": "your level %s", "per": "%s per 1 %s", "month": "30 days", "current": "now", "nbu": "NBU rate", "at": "now %s", "left": "%s left", "removed": "removed", "fired": "fired"},
-	"ru": {"now": "%s сейчас", "day": "%s за сутки", "watching": "Слежу за %s", "level": "твой уровень %s", "per": "%s за 1 %s", "month": "30 дней", "current": "сейчас", "nbu": "курс НБУ", "at": "сейчас %s", "left": "ещё %s", "removed": "убран", "fired": "сработал"},
+	"ua": {"now": "%s зараз", "day": "%s за добу", "watching": "Стежу за %s", "level": "твій рівень %s", "per": "%s за 1 %s", "month": "30 днів", "current": "зараз", "nbu": "курс НБУ", "at": "зараз %s", "left": "ще %s", "removed": "прибрано", "fired": "спрацював", "daily": "зміна за добу"},
+	"en": {"now": "%s now", "day": "%s in 24 h", "watching": "Watching %s", "level": "your level %s", "per": "%s per 1 %s", "month": "30 days", "current": "now", "nbu": "NBU rate", "at": "now %s", "left": "%s left", "removed": "removed", "fired": "fired", "daily": "24 h change"},
+	"ru": {"now": "%s сейчас", "day": "%s за сутки", "watching": "Слежу за %s", "level": "твой уровень %s", "per": "%s за 1 %s", "month": "30 дней", "current": "сейчас", "nbu": "курс НБУ", "at": "сейчас %s", "left": "ещё %s", "removed": "убран", "fired": "сработал", "daily": "изменение за сутки"},
 }
 
 func label(lang, key string) string {
@@ -116,6 +119,9 @@ func validPrice(price float64) bool {
 func (c Card) Validate() error {
 	if c.Kind == Mine {
 		return validateAlerts(c.Alerts)
+	}
+	if c.Kind == Digest {
+		return validateQuotes(c.Quotes)
 	}
 	if !validPrice(c.Price) || c.Coin == "" {
 		return errors.New("card needs a coin with a valid price")
@@ -147,6 +153,18 @@ func (c Card) Validate() error {
 		}
 	default:
 		return fmt.Errorf("unknown card kind %q", c.Kind)
+	}
+	return nil
+}
+
+func validateQuotes(quotes []Quote) error {
+	if len(quotes) == 0 {
+		return errors.New("digest card needs quotes")
+	}
+	for _, quote := range quotes {
+		if quote.Coin == "" || !validPrice(quote.Price) || (quote.Change != nil && (math.IsNaN(*quote.Change) || math.IsInf(*quote.Change, 0))) {
+			return errors.New("digest card has an invalid quote")
+		}
 	}
 	return nil
 }
@@ -189,6 +207,8 @@ func (c Card) Render() (encoded []byte, err error) {
 		p.triggered()
 	case Mine:
 		p.mine()
+	case Digest:
+		p.digest()
 	}
 	if p.err != nil {
 		return nil, p.err
@@ -300,13 +320,16 @@ func (p *painter) triangle(style textStyle, x, top, lineHeight float64, up bool,
 	p.fill(shape, ink)
 }
 
-func (p *painter) footer(top float64) {
+func (p *painter) footer(top float64) { p.signature(top, p.card.Time) }
+
+// signature — нижній рядок картки: бот ліворуч і час або дата праворуч.
+func (p *painter) signature(top float64, right string) {
 	p.rect(0, top, cardWidth, top+1, divider)
 	y := top + footerHeight/2
 	x := sideMargin
 	p.line(rise, 2, point{x + 1, y + 1}, point{x + 5, y + 1}, point{x + 7, y - 5}, point{x + 10.5, y + 5}, point{x + 13, y + 1}, point{x + 19, y + 1})
 	p.text(p.body(12), x+27, top+1, footerHeight-1, muted, p.card.Bot)
-	p.textRight(p.body(12), cardWidth-sideMargin, top+1, footerHeight-1, muted, p.card.Time)
+	p.textRight(p.body(12), cardWidth-sideMargin, top+1, footerHeight-1, muted, right)
 }
 
 // chart переводить ціну у вертикальну координату: відсотки від поточної ціни відкладаються від nowY.
@@ -748,13 +771,63 @@ func (p *painter) compactAlert(alert Alert, top float64) {
 	p.progress(alert, top+35, 3.5, 4)
 }
 
+func (p *painter) digest() {
+	const header, firstRow, row = 51.0, 44.0, 34.0
+	bottom := header + firstRow + row*float64(len(p.card.Quotes)-1)
+	p.begin(bottom + footerHeight)
+	p.text(p.display(22), sideMargin, 15, 26, white, p.card.Time)
+	p.textRight(p.body(13), cardWidth-sideMargin, 20, 18, muted, label(p.card.Lang, "daily"))
+
+	top := header
+	for i, quote := range p.card.Quotes {
+		height, style := row, p.body(14)
+		if i == 0 {
+			height, style = firstRow, p.body(17)
+		}
+		p.rect(sideMargin, top-1, cardWidth-sideMargin, top, divider)
+		p.digestRow(quote, style, top, height)
+		top += height
+	}
+	p.signature(bottom, p.card.Date)
+}
+
+// digestRow — монета, ціна в доларах, ціна в гривні та зміна за добу; числа вирівняні праворуч у своїх колонках.
+func (p *painter) digestRow(quote Quote, style textStyle, top, height float64) {
+	const priceRight, hryvniaRight, right = 142.0, 252.0, cardWidth - sideMargin
+	column := func(edge, width float64, ink color.NRGBA, text string) {
+		p.textRight(p.fit(style, text, width), edge, top, height, ink, text)
+	}
+	p.text(style, sideMargin, top, height, white, quote.Coin)
+	if quote.InUAH {
+		column(hryvniaRight, hryvniaRight-priceRight-8, gold, telegram.FormatUAH(p.card.Lang, quote.Price))
+		p.textRight(p.body(12), right, top, height, muted, label(p.card.Lang, "nbu"))
+		return
+	}
+	column(priceRight, 76, white, p.usd(quote.Price))
+	if p.card.UAHRate > 0 {
+		column(hryvniaRight, hryvniaRight-priceRight-8, gold, p.uah(quote.Price))
+	}
+	if quote.Change != nil {
+		small := p.body(14)
+		if width := p.change(small, 0, 0, height, *quote.Change, "%s", false); width > right-hryvniaRight-6 {
+			small.size *= (right - hryvniaRight - 6) / width
+		}
+		p.change(small, right-p.change(small, 0, 0, height, *quote.Change, "%s", false), top, height, *quote.Change, "%s", true)
+	}
+}
+
 // Alt описує картку словами: для журналів і перевірок, що малюнок збігається з текстом повідомлення.
 func (c Card) Alt() string {
 	parts := []string{string(c.Kind)}
 	for _, alert := range c.Alerts {
 		parts = append(parts, alert.Coin, telegram.FormatUSD(c.Lang, alert.Target))
 	}
-	if c.Kind == Mine {
+	if c.Kind == Digest {
+		for _, quote := range c.Quotes {
+			parts = append(parts, quote.Coin)
+		}
+	}
+	if c.Kind == Mine || c.Kind == Digest {
 		return strings.Join(parts, " ")
 	}
 	parts = append(parts, c.Coin, telegram.FormatUSD(c.Lang, c.Price))

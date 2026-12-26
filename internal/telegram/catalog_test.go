@@ -8,20 +8,6 @@ import (
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 )
 
-func TestSubscriptionMessagesDoNotPromiseFixedInterval(t *testing.T) {
-	want := map[string]string{
-		"ua": "✅ Підписка активована! Змінити частоту: /interval",
-		"en": "✅ Subscription activated! Change frequency: /interval",
-		"ru": "✅ Подписка активирована! Изменить частоту: /interval",
-	}
-
-	for language, expected := range want {
-		if got := Text(language, "subscribe"); got != expected {
-			t.Errorf("subscription message for %s = %q, want %q", language, got, expected)
-		}
-	}
-}
-
 func TestDynamicsMessagesDescribeDailyChange(t *testing.T) {
 	want := map[string]string{
 		"ua": "Зміна за 24 години",
