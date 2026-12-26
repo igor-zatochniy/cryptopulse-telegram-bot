@@ -32,6 +32,7 @@ func VerifySchema(ctx context.Context, db *sql.DB) error {
 		notificationCardColumn        bool
 		digestColumns                 bool
 		quietNightsColumn             bool
+		menuVersionColumn             bool
 		inviteTables                  bool
 		telegramMutationVersionsTable bool
 		telegramUpdateStreamTable     bool
@@ -56,6 +57,8 @@ func VerifySchema(ctx context.Context, db *sql.DB) error {
 			(table_name, column_name) IN (('subscribers', 'digest_minute'), ('notification_jobs', 'digest'))),
 		EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public'
 			AND table_name = 'subscribers' AND column_name = 'quiet_nights'),
+		EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public'
+			AND table_name = 'subscribers' AND column_name = 'menu_version'),
 		to_regclass('public.chat_sources') IS NOT NULL AND to_regclass('public.invite_links') IS NOT NULL,
 		to_regclass('public.telegram_mutation_versions') IS NOT NULL,
 		to_regclass('public.telegram_update_stream') IS NOT NULL,
@@ -108,6 +111,7 @@ func VerifySchema(ctx context.Context, db *sql.DB) error {
 		&notificationCardColumn,
 		&digestColumns,
 		&quietNightsColumn,
+		&menuVersionColumn,
 		&inviteTables,
 		&telegramMutationVersionsTable,
 		&telegramUpdateStreamTable,
@@ -138,6 +142,7 @@ func VerifySchema(ctx context.Context, db *sql.DB) error {
 		{"column notification_jobs.card", notificationCardColumn},
 		{"columns subscribers.digest_minute and notification_jobs.digest", digestColumns},
 		{"column subscribers.quiet_nights", quietNightsColumn},
+		{"column subscribers.menu_version", menuVersionColumn},
 		{"tables chat_sources and invite_links", inviteTables},
 		{"table telegram_mutation_versions", telegramMutationVersionsTable},
 		{"table telegram_update_stream", telegramUpdateStreamTable},

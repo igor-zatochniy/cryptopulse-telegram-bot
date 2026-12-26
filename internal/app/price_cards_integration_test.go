@@ -19,6 +19,9 @@ import (
 	apptelegram "github.com/igor-zatochniy/cryptopulse-telegram-bot/internal/telegram"
 )
 
+// chatMenuCall — меню команд, яке бот поставив окремому чату.
+type chatMenuCall struct{ scope, commands string }
+
 type telegramCall struct {
 	method, text, markup string
 	photoBytes           int
@@ -29,6 +32,7 @@ type telegramCall struct {
 type photoTelegram struct {
 	mu     sync.Mutex
 	calls  []telegramCall
+	menus  []chatMenuCall
 	reject func(method string) string
 }
 
@@ -50,7 +54,11 @@ func (s *photoTelegram) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if method != "answerCallbackQuery" {
+	switch method {
+	case "answerCallbackQuery":
+	case "setMyCommands":
+		s.menus = append(s.menus, chatMenuCall{r.FormValue("scope"), r.FormValue("commands")})
+	default:
 		s.calls = append(s.calls, call)
 	}
 	if s.reject != nil {

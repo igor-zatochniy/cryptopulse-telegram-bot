@@ -415,6 +415,9 @@ func (a *App) processTelegramUpdateJob(ctx context.Context, job TelegramUpdateJo
 
 	observeCompletedTelegramUpdate(len(replyCollector.replies))
 	a.flushCallbackAnswers(replyCollector.callbacks)
+	if telegramMutationSetting(update) == "language" {
+		a.syncChatMenus(ctx, job.ChatID)
+	}
 	appmetrics.WebhookUpdatesTotal.WithLabelValues("processed").Inc()
 }
 
