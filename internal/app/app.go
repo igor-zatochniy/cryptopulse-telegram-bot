@@ -149,6 +149,10 @@ type App struct {
 	priceCardsEnabled  bool
 	ownerChatID        int64
 	cardImages         cardImages
+	// Сигнали будять обробників одразу після запису в БД. Без них відповідь чекала б опитування двох черг,
+	// по 2 секунди кожна; саме опитування лишається запасним шляхом.
+	updateSignals []chan struct{}
+	replySignal   chan struct{}
 	producerMu         sync.Mutex
 	producerWG         sync.WaitGroup
 	shuttingDown       bool

@@ -141,6 +141,9 @@ func (a *App) saveTelegramUpdate(ctx context.Context, update tgbotapi.Update, pa
 		return false, err
 	}
 	appmetrics.DBOperationsTotal.WithLabelValues("save_telegram_update", "success").Inc()
+	if count := len(a.updateSignals); inserted > 0 && count > 0 {
+		notify(a.updateSignals[shardID%count])
+	}
 	return inserted > 0, nil
 }
 
@@ -228,6 +231,22 @@ func (a *App) claimPendingTelegramUpdateForWorker(
 	return &job, nil
 }
 
+func newSignals(count int) []chan struct{} {
+	signals := make([]chan struct{}, count)
+	for i := range signals {
+		signals[i] = make(chan struct{}, 1)
+	}
+	return signals
+}
+
+// notify не блокує: один непрочитаний сигнал уже змусить обробника перевірити чергу.
+func notify(signal chan struct{}) {
+	select {
+	case signal <- struct{}{}:
+	default:
+	}
+}
+
 func (a *App) updateWorkerPartition(
 	ctx context.Context,
 	wg *sync.WaitGroup,
@@ -236,6 +255,10 @@ func (a *App) updateWorkerPartition(
 ) {
 	defer wg.Done()
 
+	var received chan struct{}
+	if workerID < len(a.updateSignals) {
+		received = a.updateSignals[workerID]
+	}
 	pollTicker := time.NewTicker(workers.TelegramUpdatePollInterval)
 	defer pollTicker.Stop()
 
@@ -264,10 +287,13 @@ func (a *App) updateWorkerPartition(
 
 		if job != nil {
 			a.processTelegramUpdateJob(ctx, *job)
+			// Лише тепер блокування чату знято, тому відповідь можна забрати з черги.
+			notify(a.replySignal)
 			continue
 		}
 
 		select {
+		case <-received:
 		case <-pollTicker.C:
 		case <-ctx.Done():
 			return

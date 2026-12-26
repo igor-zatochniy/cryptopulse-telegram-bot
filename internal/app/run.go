@@ -67,6 +67,8 @@ func Run(ctx context.Context, cfg config.Config) error {
 		priceAlertsEnabled: cfg.PriceAlertsEnabled,
 		priceCardsEnabled:  cfg.PriceCardsEnabled,
 		ownerChatID:        cfg.OwnerChatID,
+		updateSignals:      newSignals(cfg.TelegramUpdateWorkers),
+		replySignal:        newSignals(1)[0],
 	}
 
 	runCtx, stopRun := context.WithCancel(ctx)

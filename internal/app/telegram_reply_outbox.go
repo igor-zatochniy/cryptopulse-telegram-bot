@@ -157,6 +157,7 @@ func (a *App) replyWorker(ctx context.Context, wg *sync.WaitGroup) {
 		}
 
 		select {
+		case <-a.replySignal:
 		case <-pollTicker.C:
 		case <-ctx.Done():
 			return
