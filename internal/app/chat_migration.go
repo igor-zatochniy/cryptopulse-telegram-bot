@@ -61,12 +61,13 @@ func migrateTelegramChat(ctx context.Context, tx databaseExecutor, oldChatID, ne
 		// Якщо в супергрупі вже є налаштування, стара підписка замінює їх лише за доведено новішою командою.
 		{"subscriber", `WITH moved AS (
 				DELETE FROM subscribers WHERE chat_id = $1
-				RETURNING interval_minutes, last_sent, language_code, is_subscribed
+				RETURNING interval_minutes, last_sent, language_code, is_subscribed, digest_minute
 			)
-			INSERT INTO subscribers AS current (chat_id, interval_minutes, last_sent, language_code, is_subscribed)
-			SELECT $2::bigint, interval_minutes, last_sent, language_code, is_subscribed FROM moved
+			INSERT INTO subscribers AS current (chat_id, interval_minutes, last_sent, language_code, is_subscribed, digest_minute)
+			SELECT $2::bigint, interval_minutes, last_sent, language_code, is_subscribed, digest_minute FROM moved
 			ON CONFLICT (chat_id) DO UPDATE SET
 				interval_minutes = EXCLUDED.interval_minutes,
+				digest_minute = EXCLUDED.digest_minute,
 				last_sent = GREATEST(current.last_sent, EXCLUDED.last_sent),
 				is_subscribed = EXCLUDED.is_subscribed,
 				delivery_suspended_until = NULL

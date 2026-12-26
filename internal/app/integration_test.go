@@ -440,7 +440,7 @@ func TestIntegrationSubscribeAfterLanguageSelection(t *testing.T) {
 		},
 	})
 
-	assertSubscriberState(t, db, chatID, false, 60, "en")
+	assertSubscriberState(t, db, chatID, false, digestIntervalMinutes, "en")
 
 	app.processTelegramUpdateWithDB(context.Background(), app.db, tgbotapi.Update{
 		Message: &tgbotapi.Message{
@@ -452,7 +452,7 @@ func TestIntegrationSubscribeAfterLanguageSelection(t *testing.T) {
 		},
 	})
 
-	assertSubscriberState(t, db, chatID, true, 60, "en")
+	assertSubscriberState(t, db, chatID, true, digestIntervalMinutes, "en")
 	assertClaimCleared(t, db, chatID)
 }
 
@@ -477,8 +477,8 @@ func TestIntegrationResubscribePreservesIntervalWithoutPromisingDefault(t *testi
 	if len(collector.replies) != 1 {
 		t.Fatalf("subscription replies = %d, want 1", len(collector.replies))
 	}
-	if got := collector.replies[0].Text; got != apptelegram.Text("en", "subscribe") {
-		t.Fatalf("subscription reply = %q, want %q", got, apptelegram.Text("en", "subscribe"))
+	if got := collector.replies[0].Text; !strings.HasPrefix(got, "*Prices every 5 min*") {
+		t.Fatalf("subscription reply = %q, want the preserved interval", got)
 	}
 }
 
@@ -696,7 +696,7 @@ func TestIntegrationTelegramReplyRetriesWithoutRepeatingCommand(t *testing.T) {
 
 	app.processTelegramUpdateJob(context.Background(), *updateJob)
 
-	assertSubscriberState(t, db, chatID, true, 60, "ua")
+	assertSubscriberState(t, db, chatID, true, digestIntervalMinutes, "ua")
 	assertTelegramUpdateStatus(t, db, updateID, "processed")
 	assertTelegramUpdateAttempts(t, db, updateID, 1)
 

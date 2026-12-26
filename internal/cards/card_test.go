@@ -44,6 +44,7 @@ func sampleCards() map[string]Card {
 			c.Down, c.Base, c.Percent = 62280, 65600, -5
 		}),
 		"mine":      {Kind: Mine, UAHRate: 45.74, Alerts: sampleAlerts(3), Bot: base.Bot, Time: base.Time},
+		"digest":    {Kind: Digest, UAHRate: 45.74, Quotes: append([]Quote{{Coin: "BTC", Price: 62274, Change: &change}}, quotes...), Bot: base.Bot, Time: "09:00", Date: "26 грудня"},
 		"mine long": {Kind: Mine, UAHRate: 45.74, Alerts: sampleAlerts(11), Bot: base.Bot, Time: base.Time},
 	}
 }
@@ -79,7 +80,7 @@ func at(picture image.Image, x, y float64) color.NRGBA {
 }
 
 func TestEveryCardRendersInEveryLanguage(t *testing.T) {
-	heights := map[Kind]int{Start: 341, Watching: 304, Levels: 282, Triggered: 372}
+	heights := map[Kind]int{Start: 341, Watching: 304, Levels: 282, Triggered: 372, Digest: 51 + 44 + 3*34 + 34}
 	for name, card := range sampleCards() {
 		for _, lang := range []string{"ua", "en", "ru"} {
 			card.Lang = lang
@@ -141,9 +142,13 @@ func TestExtremeCardsStillRender(t *testing.T) {
 		{Coin: "BTC", Price: 987654321, Base: 187654321, Target: 1987654321}, {Coin: "BNB", Price: 465, Base: 731.81, Target: 1317},
 		{Coin: "SOL", Price: 0.0123, Base: 0.0124, Target: 0.0001},
 	}}
+	soared := 12405.5
+	digest := Card{Kind: Digest, UAHRate: 999.99, Time: "09:00", Date: "December 26", Bot: "@btc_eth_usdt_bot", Quotes: []Quote{
+		{Coin: "BTC", Price: 987654321, Change: &change}, {Coin: "ETH", Price: 1234567, Change: &soared}, {Coin: "USD", Price: 999.99, InUAH: true},
+	}}
 	exact := cards["triggered low"]
 	exact.Percent, exact.UAHRate = -99.99, 0
-	for name, card := range map[string]Card{"huge": huge, "far": far, "near": near, "flat": flat, "exact": exact, "mine": mine} {
+	for name, card := range map[string]Card{"huge": huge, "far": far, "near": near, "flat": flat, "exact": exact, "mine": mine, "digest": digest} {
 		for _, lang := range []string{"ua", "en", "ru"} {
 			card.Lang = lang
 			picture := render(t, card)
@@ -185,6 +190,17 @@ func TestInvalidAlertRowsAreRejected(t *testing.T) {
 		"no way": {{Coin: "BTC", Price: 1, Base: 2, Target: 2}}, "infinite": {{Coin: "BTC", Price: 1, Base: 1, Target: math.Inf(1)}},
 	} {
 		if data, err := (Card{Kind: Mine, Alerts: alerts}).Render(); err == nil || data != nil {
+			t.Errorf("%s: rendered %d bytes, err=%v", name, len(data), err)
+		}
+	}
+}
+
+func TestInvalidDigestIsRejected(t *testing.T) {
+	broken := math.NaN()
+	for name, quotes := range map[string][]Quote{
+		"none": nil, "no coin": {{Price: 1}}, "no price": {{Coin: "BTC"}}, "bad change": {{Coin: "BTC", Price: 1, Change: &broken}},
+	} {
+		if data, err := (Card{Kind: Digest, Quotes: quotes}).Render(); err == nil || data != nil {
 			t.Errorf("%s: rendered %d bytes, err=%v", name, len(data), err)
 		}
 	}

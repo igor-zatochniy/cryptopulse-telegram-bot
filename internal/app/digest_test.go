@@ -1,0 +1,115 @@
+package app
+
+import (
+	"database/sql"
+	"strings"
+	"testing"
+	"time"
+
+	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
+)
+
+func firedAlert(symbol string, target float64, at time.Time) digestAlert {
+	return digestAlert{symbol: symbol, percent: 5, target: target, firedAt: sql.NullTime{Time: at, Valid: true}}
+}
+
+func TestDigestHeadingTellsTheMainNews(t *testing.T) {
+	morning := time.Date(2026, time.December, 26, 9, 0, 0, 0, time.UTC)
+	night, day := morning.Add(-6*time.Hour), morning.Add(-20*time.Hour)
+	active := digestAlert{symbol: "ETHUSDT", percent: 5, target: 1900}
+	for _, tc := range []struct {
+		name, lang, want string
+		alerts           []digestAlert
+		now              time.Time
+		open             float64
+	}{
+		{"night", "ua", "Уночі BTC дійшов до твого рівня $65 388", []digestAlert{active, firedAlert("BTCUSDT", 65388, night)}, morning, 0},
+		{"day", "ua", "За добу BTC дійшов до твого рівня $65 388", []digestAlert{firedAlert("BTCUSDT", 65388, day)}, morning, 0},
+		{"evening digest", "en", "Over the past day BTC reached your level $65,388", []digestAlert{firedAlert("BTCUSDT", 65388, night)}, morning.Add(9 * time.Hour), 0},
+		{"several", "ru", "Ночью сработали алерты: BTC, SOL", []digestAlert{
+			firedAlert("BTCUSDT", 65388, night), firedAlert("BTCUSDT", 68501, night), firedAlert("SOLUSDT", 150, night)}, morning, 0},
+		{"rose", "ua", "BTC виріс на 5% за добу", []digestAlert{active}, morning, 100},
+		{"fell", "en", "BTC is down 12.5% in 24 hours", nil, morning, 120},
+		{"flat", "ru", "BTC за сутки почти не изменился", nil, morning, 105.05},
+		{"unknown change", "ua", "Ціни на 09:00", nil, morning, 0},
+	} {
+		a := newScreenTestApp(tc.now)
+		a.priceCache.StoreAt("BTCUSDT", 105, tc.now)
+		a.priceCache.StoreDayOpen("BTCUSDT", 100, tc.now.Add(-time.Hour)) // Застаріла зміна не показується.
+		if tc.open > 0 {
+			a.priceCache.StoreDayOpen("BTCUSDT", tc.open, tc.now)
+		}
+		if got := plainSpaces(a.digestHeading(tc.lang, tc.alerts, tc.now)); got != tc.want {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestDigestShowsPricesAndNearestLevel(t *testing.T) {
+	now := time.Now().UTC()
+	a := newCardTestApp(now)
+	alerts := []digestAlert{
+		{symbol: "BTCUSDT", percent: 10, target: 68501.8}, {symbol: "ETHUSDT", percent: -5, target: 1634.14},
+		firedAlert("SOLUSDT", 142.2, now),
+	}
+	reply := a.digestScreen("ua", alerts, now)
+	text, caption := plainSpaces(reply.text), plainSpaces(reply.card.Caption)
+	for _, want := range []string{"Найближчий рівень: ETH ▼ $1 634, ще 5%.", "_Раз на день, без звуку_"} {
+		if !strings.Contains(text, want) || !strings.Contains(caption, want) {
+			t.Errorf("no %q in text:\n%s\ncaption:\n%s", want, text, caption)
+		}
+	}
+	if !strings.Contains(text, "BTC *$62 274*") || strings.Contains(caption, "$62 274") {
+		t.Errorf("prices belong to the text and the card:\n%s\n%s", text, caption)
+	}
+	card := reply.card.Card
+	if len(card.Quotes) != len(trackedCoins)+1 || card.Quotes[0].Coin != "BTC" || !card.Quotes[4].InUAH || card.Date == "" {
+		t.Errorf("card: %+v", card)
+	}
+	if got := keyboardData(reply.keyboard); got != "alerts_list alerts_home digest_menu digest_off" {
+		t.Errorf("buttons: %s", got)
+	}
+	if empty := a.digestScreen("ua", alerts[2:], now); !strings.Contains(empty.text, "Активних алертів немає") {
+		t.Errorf("no active alerts:\n%s", empty.text)
+	}
+	a.priceAlertsEnabled = false
+	if off := a.digestScreen("ua", nil, now); strings.Contains(off.text, "алерт") || strings.Contains(keyboardData(off.keyboard), "alerts_") {
+		t.Errorf("disabled alerts are offered:\n%s", off.text)
+	}
+}
+
+func TestScheduleScreenTellsWhenTheNextDigestComes(t *testing.T) {
+	kyiv, err := time.LoadLocation("Europe/Kyiv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := newScreenTestApp(time.Now())
+	a.kyivLoc = kyiv
+	daily := subscription{subscribed: true, interval: digestIntervalMinutes, digestMinute: 540}
+	// 06:59 UTC узимку — це 08:59 за Києвом, а влітку вже 09:59.
+	for at, want := range map[time.Time]string{
+		time.Date(2026, time.December, 26, 6, 59, 0, 0, time.UTC): "сьогодні", time.Date(2026, time.December, 26, 7, 0, 0, 0, time.UTC): "завтра",
+		time.Date(2026, time.July, 26, 6, 59, 0, 0, time.UTC): "завтра",
+	} {
+		if got := a.scheduleScreen("ua", daily, at).text; !strings.HasPrefix(got, "*Зведення щодня о 09:00*") || !strings.HasSuffix(got, want+".") {
+			t.Errorf("%s: %q, want %s", at, got, want)
+		}
+	}
+	often := a.scheduleScreen("ua", subscription{subscribed: true, interval: 360, digestMinute: -1}, time.Now())
+	if !strings.HasPrefix(often.text, "*Курс кожні 6 год*") || strings.Contains(often.keyboard.InlineKeyboard[0][2].Text, "•") {
+		t.Errorf("interval: %+v", often)
+	}
+}
+
+func TestDigestCallbacksFollowSubscriptionOrder(t *testing.T) {
+	for data, want := range map[string]string{
+		"digest_on": "subscription", "digest_off": "subscription", "digest_at_540": "interval",
+		"digest_at_541": "", "digest_at_x": "", "digest_menu": "", "digest_often": "",
+	} {
+		if got := telegramMutationSetting(tgbotapi.Update{CallbackQuery: &tgbotapi.CallbackQuery{
+			Data: data, Message: &tgbotapi.Message{Chat: &tgbotapi.Chat{ID: 1}},
+		}}); got != want {
+			t.Errorf("%s = %q, want %q", data, got, want)
+		}
+	}
+}

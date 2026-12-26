@@ -22,6 +22,7 @@ import (
 type telegramCall struct {
 	method, text, markup string
 	photoBytes           int
+	silent               bool
 }
 
 // photoTelegram відповідає як Telegram і запам'ятовує запити; reject повертає тіло помилки або порожній рядок.
@@ -36,6 +37,7 @@ func (s *photoTelegram) handle(w http.ResponseWriter, r *http.Request) {
 	_ = r.ParseMultipartForm(8 << 20)
 	call := telegramCall{method: method, markup: plainSpaces(r.FormValue("reply_markup"))}
 	call.text = plainSpaces(r.FormValue("text") + r.FormValue("caption") + r.FormValue("media"))
+	call.silent = r.FormValue("disable_notification") == "true"
 	if r.MultipartForm != nil {
 		for _, files := range r.MultipartForm.File {
 			file, err := files[0].Open()
