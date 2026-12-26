@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	apptelegram "github.com/igor-zatochniy/cryptopulse-telegram-bot/internal/telegram"
 )
 
 // newDigestApp підбирає часовий пояс, у якому зараз полудень: тести не залежать від часу запуску.
@@ -236,6 +238,76 @@ func TestIntegrationSubscriptionStartsWithDailyDigest(t *testing.T) {
 	tapPhotoForTest(t, a, 10, 5, "digest_at_1440")
 	assertTelegramReplyCount(t, db, 10, 0)
 	assertSQLCount(t, db, 1, `SELECT COUNT(*) FROM subscribers WHERE digest_minute = 1080`)
+}
+
+func TestIntegrationFirstAlertOffersMorningPrices(t *testing.T) {
+	a, db, _ := newDigestApp(t)
+	const offer, question = "digest_accept", "Надсилати ціни щоранку о 9:00, без звуку?"
+	reply := func(id int, chatID int64, data string) storedReply {
+		t.Helper()
+		tapButtonForTest(t, a, id, chatID, data)
+		return onlyReplyForTest(t, db, id)
+	}
+
+	// Обидва рівні одним натисканням: єдине запитання — про ціни щоранку.
+	if got := reply(1, 5, "alerts_both_BTC_65388_59160"); !strings.HasSuffix(got.text, question) || !strings.Contains(got.markup, offer) {
+		t.Fatalf("both levels: %+v", got)
+	}
+	want := "*Зведення щодня о 09:00*\nБез звуку, за київським часом. " + apptelegram.DigestText("ua", a.nextDigest(540, time.Now()))
+	if got := reply(2, 5, offer); got.text != want || !strings.Contains(got.markup, "alerts_list") || !strings.Contains(got.markup, "digest_menu") {
+		t.Fatalf("accepted: %+v, want %q", got, want)
+	}
+	assertSQLCount(t, db, 1, `SELECT COUNT(*) FROM subscribers WHERE chat_id = 5 AND is_subscribed AND digest_minute = 540 AND interval_minutes = 1440`)
+	// Давня кнопка не повертає 09:00, якщо людина вже вибрала інший час.
+	tapButtonForTest(t, a, 3, 5, "digest_at_450")
+	if got := reply(4, 5, offer); !strings.HasPrefix(got.text, "*Зведення щодня о 07:30*") {
+		t.Fatalf("accepted again: %+v", got)
+	}
+	if got := reply(5, 5, "alerts_set_BTC_70000_59160"); strings.Contains(got.markup, offer) {
+		t.Errorf("offer in a chat with the summary: %+v", got)
+	}
+
+	// Один рівень: спершу запитання про інший бік, а ціни щоранку — звичайною кнопкою.
+	if got := reply(10, 6, "alerts_set_BTC_65388_59160"); !strings.HasSuffix(got.text, "А якщо ціна піде вниз?") || !strings.Contains(got.markup, offer) {
+		t.Errorf("one level: %+v", got)
+	}
+	if got := reply(11, 6, "alerts_both_BTC_65388_59160"); !strings.HasSuffix(got.text, question) {
+		t.Errorf("second level: %+v", got)
+	}
+	// Хто не погодився, того більше не питаємо.
+	if got := reply(12, 6, "alerts_set_BTC_70000_59160"); strings.Contains(got.markup, offer) || strings.Contains(got.text, question) {
+		t.Errorf("third alert: %+v", got)
+	}
+	// Вимкнену раніше розсилку згода вмикає саме на 09:00, а не з давнім інтервалом.
+	insertSubscriber(t, db, 7, false, 15, "ua", time.Now())
+	reply(20, 7, offer)
+	assertSQLCount(t, db, 1, `SELECT COUNT(*) FROM subscribers WHERE chat_id = 7 AND is_subscribed AND digest_minute = 540 AND interval_minutes = 1440`)
+	// Запізніле натискання не скасовує новішу відписку.
+	tapButtonForTest(t, a, 30, 7, "digest_off")
+	tapButtonForTest(t, a, 25, 7, offer)
+	assertSQLCount(t, db, 1, `SELECT COUNT(*) FROM subscribers WHERE chat_id = 7 AND NOT is_subscribed`)
+	// У групі нічого зайвого не пропонуємо.
+	if got := reply(40, -8, "alerts_both_BTC_65388_59160"); strings.Contains(got.markup, offer) {
+		t.Errorf("group: %+v", got)
+	}
+
+}
+
+func TestIntegrationNewAndPriceCommandsOpenScreens(t *testing.T) {
+	a, _, telegram := newDigestApp(t)
+	for i, tc := range [][2]string{{"/new", "За яким рівнем стежити?"}, {"/price", "Написати, коли BTC зрушить на 5%?"}} {
+		processOrderedUpdateForTest(t, a, commandUpdateWithID(1+i, 5, tc[0]))
+		deliverAllRepliesForTest(t, a)
+		if calls := telegram.take(); len(calls) != 1 || calls[0].method != "sendPhoto" || !strings.Contains(calls[0].text, tc[1]) {
+			t.Errorf("%s: %+v", tc[0], calls)
+		}
+	}
+	a.priceAlertsEnabled = false
+	processOrderedUpdateForTest(t, a, commandUpdateWithID(9, 5, "/new"))
+	deliverAllRepliesForTest(t, a)
+	if calls := telegram.take(); len(calls) != 1 || !strings.Contains(calls[0].text, "Нові алерти зараз вимкнено") {
+		t.Errorf("/new without alerts: %+v", calls)
+	}
 }
 
 func TestIntegrationTurningDigestOffStopsPreparedOne(t *testing.T) {

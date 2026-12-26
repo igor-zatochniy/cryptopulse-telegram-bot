@@ -25,7 +25,7 @@ func TestIntegrationMenuFollowsTheChosenLanguage(t *testing.T) {
 		tapButtonForTest(t, a, 1+i, 5, tc.data)
 		menus := takeMenusForTest(telegram)
 		if len(menus) != 1 || !strings.Contains(menus[0].scope, `"type":"chat"`) || !strings.Contains(menus[0].scope, `"chat_id":5`) ||
-			!strings.Contains(menus[0].commands, tc.description) || !strings.Contains(menus[0].commands, "invite") {
+			!strings.Contains(menus[0].commands, tc.description) || !strings.Contains(menus[0].commands, `"new"`) {
 			t.Fatalf("%s: %+v", tc.data, menus)
 		}
 	}

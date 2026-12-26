@@ -1,10 +1,9 @@
 package telegram
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
-
-	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 )
 
 func TestAlertTranslationsAreComplete(t *testing.T) {
@@ -38,11 +37,11 @@ func TestAlertKeyboardsFitTelegramLimits(t *testing.T) {
 	ids := []int64{9223372036854775806, 9223372036854775807}
 	for lang := range alertMessages {
 		for _, coin := range AlertCoins {
-			for name, keyboard := range map[string]*tgbotapi.InlineKeyboardMarkup{
+			for name, keyboard := range map[string]*Keyboard{
 				"start":          StartAlertKeyboard(lang, coin, levels),
 				"levels":         AlertLevelsKeyboard(lang, coin, []AlertRange{levels, levels}),
-				"created":        AlertCreatedKeyboard(lang, coin, ids[:1], levels.Up, levels.Down),
-				"created both":   AlertCreatedKeyboard(lang, coin, ids, levels.Up, 0),
+				"created":        AlertCreatedKeyboard(lang, coin, ids[:1], levels.Up, levels.Down, true),
+				"created both":   AlertCreatedKeyboard(lang, coin, ids, levels.Up, 0, true),
 				"triggered rise": AlertTriggeredKeyboard(lang, coin, true, levels),
 				"triggered fall": AlertTriggeredKeyboard(lang, coin, false, levels),
 				"canceled":       AlertCanceledKeyboard(lang, coin),
@@ -66,17 +65,68 @@ func TestAlertKeyboardsFitTelegramLimits(t *testing.T) {
 
 // Число на кнопці, число в callback і поріг алерта мають збігатися.
 func TestAlertButtonShowsExactlyTheCallbackPrice(t *testing.T) {
-	keyboard := StartAlertKeyboard("ua", "BTC", AlertRange{Percent: 5, Up: 65388, Down: 59160})
-	button := keyboard.InlineKeyboard[0][0]
-	if button.Text != "▲ Коли виросте до $65\u00a0388" || *button.CallbackData != "alerts_set_BTC_65388_59160" {
-		t.Fatalf("rise button: %q, %q", button.Text, *button.CallbackData)
+	button := AlertCreatedKeyboard("ua", "BTC", []int64{1}, 65388, 59160, false).InlineKeyboard[0][0]
+	if button.Text != "▼ Напиши й про $59\u00a0160" || *button.CallbackData != "alerts_both_BTC_65388_59160" {
+		t.Fatalf("second level button: %q, %q", button.Text, *button.CallbackData)
 	}
-	button = keyboard.InlineKeyboard[1][0]
-	if button.Text != "▼ Коли впаде до $59\u00a0160" || *button.CallbackData != "alerts_set_BTC_59160_65388" {
-		t.Fatalf("fall button: %q, %q", button.Text, *button.CallbackData)
+	keyboard := StartAlertKeyboard("ua", "BTC", AlertRange{Percent: 5, Up: 65388, Down: 59160}).InlineKeyboard
+	for name, got := range map[string][2]string{
+		"alerts_both_BTC_65388_59160": {keyboard[0][0].Text, *keyboard[0][0].CallbackData},
+		"alerts_set_BTC_65388_59160":  {keyboard[1][0].Text, *keyboard[1][0].CallbackData},
+		"alerts_set_BTC_59160_65388":  {keyboard[1][1].Text, *keyboard[1][1].CallbackData},
+	} {
+		if got[1] != name {
+			t.Errorf("%q sends %q, want %q", got[0], got[1], name)
+		}
 	}
-	if data := *keyboard.InlineKeyboard[2][0].CallbackData; data != "alerts_both_BTC_65388_59160" {
-		t.Fatalf("both button: %q", data)
+	if keyboard[1][0].Text != "▲ Лише вгору" || keyboard[1][1].Text != "▼ Лише вниз" {
+		t.Errorf("one-way buttons: %q, %q", keyboard[1][0].Text, keyboard[1][1].Text)
+	}
+}
+
+// Синя кнопка — наступний крок, тому на екрані їх не може бути дві.
+func TestScreensHaveAtMostOnePrimaryButton(t *testing.T) {
+	levels := AlertRange{Percent: 5, Up: 65388, Down: 59160}
+	mine := []MyAlert{{ID: 1, Name: "BTC"}}
+	for _, test := range []struct {
+		name, want string
+		keyboard   *Keyboard
+	}{
+		{"start", "Так, у будь-який бік", StartAlertKeyboard("ua", "BTC", levels)},
+		{"one level", "▼ Напиши й про $59\u00a0160", AlertCreatedKeyboard("ua", "BTC", []int64{1}, 65388, 59160, true)},
+		{"both levels", "Так, щоранку", AlertCreatedKeyboard("ua", "BTC", []int64{1, 2}, 65388, 0, true)},
+		{"nothing to offer", "", AlertCreatedKeyboard("ua", "BTC", []int64{1, 2}, 65388, 0, false)},
+		{"rise", "▲ Далі $65\u00a0388", AlertTriggeredKeyboard("ua", "BTC", true, levels)},
+		{"fall", "▼ Далі $59\u00a0160", AlertTriggeredKeyboard("ua", "BTC", false, levels)},
+		{"mine", "Новий алерт", MyAlertsKeyboard("ua", mine, true, true)},
+		{"mine, alerts are off", "", MyAlertsKeyboard("ua", mine, false, true)},
+		{"canceled", "Обрати рівень", AlertCanceledKeyboard("ua", "BTC")},
+		{"help", "Новий алерт", HelpKeyboard("ua")},
+		{"limit", "+5 місць: поклич друга", LimitKeyboard("ua", []SwapOption{{Label: "BTC", Callback: "x"}}, 5)},
+		{"invite", "Надіслати другові", InviteKeyboard("ua", "https://t.me/bot?start=x")},
+		{"friend came", "Новий алерт", InviteEarnedKeyboard("ua")},
+		{"summary is off", "", DigestOffKeyboard("ua", true)},
+		{"settings", "", SettingsKeyboard("ua", "x", false, true, true)},
+	} {
+		var primary []string
+		for _, row := range test.keyboard.InlineKeyboard {
+			for _, button := range row {
+				if button.Style != "" {
+					primary = append(primary, button.Text)
+				}
+			}
+		}
+		if got := strings.Join(primary, " | "); got != test.want {
+			t.Errorf("%s: primary buttons %q, want %q", test.name, got, test.want)
+		}
+	}
+}
+
+func TestButtonStyleIsSentToTelegram(t *testing.T) {
+	encoded, err := json.Marshal(newKeyboard(buttonRow(primary(newButton("Так", "yes")), newButton("Ні", "no"))))
+	want := `{"inline_keyboard":[[{"text":"Так","callback_data":"yes","style":"primary"},{"text":"Ні","callback_data":"no"}]]}`
+	if err != nil || string(encoded) != want {
+		t.Errorf("keyboard = %s, %v; want %s", encoded, err, want)
 	}
 }
 
@@ -107,7 +157,7 @@ func TestAlertCallbacksRoundTrip(t *testing.T) {
 }
 
 func TestMyAlertsKeyboardRemovesAndRestoresInPlace(t *testing.T) {
-	data := func(keyboard *tgbotapi.InlineKeyboardMarkup) string {
+	data := func(keyboard *Keyboard) string {
 		var rows []string
 		for _, row := range keyboard.InlineKeyboard {
 			var buttons []string
@@ -137,12 +187,13 @@ func TestMyAlertsKeyboardRemovesAndRestoresInPlace(t *testing.T) {
 
 func TestTriggeredKeyboardContinuesTheMove(t *testing.T) {
 	levels := AlertRange{Percent: 5, Up: 68683, Down: 62141}
-	rise := AlertTriggeredKeyboard("ua", "BTC", true, levels).InlineKeyboard[0]
-	if rise[0].Text != "▲ Далі $68\u00a0683" || rise[1].Text != "▼ Відкат $62\u00a0141" {
-		t.Errorf("rise buttons: %q, %q", rise[0].Text, rise[1].Text)
-	}
-	fall := AlertTriggeredKeyboard("ua", "BTC", false, levels).InlineKeyboard[0]
-	if fall[0].Text != "▼ Далі $62\u00a0141" || fall[1].Text != "▲ Відскок $68\u00a0683" {
-		t.Errorf("fall buttons: %q, %q", fall[0].Text, fall[1].Text)
+	for rising, want := range map[bool][2]string{
+		true:  {"▲ Далі $68\u00a0683", "▼ Відкат $62\u00a0141"},
+		false: {"▼ Далі $62\u00a0141", "▲ Відскок $68\u00a0683"},
+	} {
+		rows := AlertTriggeredKeyboard("ua", "BTC", rising, levels).InlineKeyboard
+		if rows[0][0].Text != want[0] || rows[1][0].Text != want[1] || rows[1][1].Text != "Мої алерти" {
+			t.Errorf("rising=%v buttons: %q, %q, %q", rising, rows[0][0].Text, rows[1][0].Text, rows[1][1].Text)
+		}
 	}
 }

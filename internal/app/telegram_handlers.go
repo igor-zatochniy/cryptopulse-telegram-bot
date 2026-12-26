@@ -150,10 +150,7 @@ func (a *App) processTelegramUpdateWithDB(
 		}
 
 		if data == "refresh_price" {
-			prices := a.getFormattedPricesFromCache(lang)
-			text := fmt.Sprintf(apptelegram.Text(lang, "price_hdr")+"\n\n%s", prices)
-
-			a.replaceScreen(ctx, update.CallbackQuery.Message, screen{text: text, keyboard: apptelegram.RefreshKeyboard(lang)})
+			a.replaceScreen(ctx, update.CallbackQuery.Message, a.startScreen(chatID, lang, time.Now().UTC()))
 			a.acknowledgeCallback(ctx, callbackID)
 		}
 		return
@@ -187,6 +184,12 @@ func (a *App) processTelegramUpdateWithDB(
 		a.sendScreen(ctx, chatID, reply)
 	case "help":
 		a.sendScreen(ctx, chatID, a.helpScreen(chatID, lang))
+	case "new":
+		if !a.priceAlertsEnabled {
+			a.sendScreen(ctx, chatID, alertsDisabledScreen(lang))
+			return nil
+		}
+		a.sendScreen(ctx, chatID, a.alertLevelsScreen(chatID, lang, startCoin+"USDT", "", time.Now().UTC()))
 	case "alerts", "allerts":
 		return a.handlePriceAlertCommand(ctx, db, update, lang)
 	case "start":
@@ -247,9 +250,7 @@ func (a *App) processTelegramUpdateWithDB(
 		}
 		a.sendScreen(ctx, chatID, reply)
 	case "price":
-		prices := a.getFormattedPricesFromCache(lang)
-		text := fmt.Sprintf(apptelegram.Text(lang, "price_hdr")+"\n\n%s", prices)
-		a.sendSafeMessage(ctx, chatID, text, apptelegram.RefreshKeyboard(lang))
+		a.sendScreen(ctx, chatID, a.startScreen(chatID, lang, time.Now().UTC()))
 	}
 
 	return nil

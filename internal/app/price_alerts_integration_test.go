@@ -424,7 +424,7 @@ func TestIntegrationPriceAlertMenuPreservesCommandsAcrossLanguages(t *testing.T)
 	bot := newFakeTelegramBot(t, nil)
 	languages := make(map[string]bool)
 	bot.Client = &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
-		body := `{"ok":true,"result":[{"command":"custom","description":"Existing command"}]}`
+		body := `{"ok":true,"result":[{"command":"start","description":"Old command"},{"command":"custom","description":"Existing command"}]}`
 		if strings.HasSuffix(request.URL.Path, "/setMyCommands") {
 			if err := request.ParseForm(); err != nil {
 				t.Fatal(err)
@@ -435,7 +435,7 @@ func TestIntegrationPriceAlertMenuPreservesCommandsAcrossLanguages(t *testing.T)
 			if err := json.Unmarshal([]byte(request.Form.Get("commands")), &commands); err != nil {
 				t.Fatal(err)
 			}
-			if len(commands) != 11 || commands[0].Command != "start" || commands[1].Command != "alerts" || commands[10].Command != "custom" {
+			if len(commands) != 6 || commands[0].Command != "new" || commands[1].Command != "alerts" || commands[5].Command != "custom" {
 				t.Fatalf("unexpected menu: %+v", commands)
 			}
 			languages[request.Form.Get("language_code")] = true

@@ -12,8 +12,6 @@ import (
 	"strings"
 	"time"
 
-	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
-
 	apptelegram "github.com/igor-zatochniy/cryptopulse-telegram-bot/internal/telegram"
 )
 
@@ -550,7 +548,7 @@ func nextAlertPercent(percent float64) float64 {
 
 // triggeredAlertKeyboard пропонує наступні рівні від ціни спрацювання.
 // Повідомлення важливіше за кнопки, тому помилка читання не затримує доставку.
-func (a *App) triggeredAlertKeyboard(ctx context.Context, job NotificationJob) *tgbotapi.InlineKeyboardMarkup {
+func (a *App) triggeredAlertKeyboard(ctx context.Context, job NotificationJob) *apptelegram.Keyboard {
 	if !a.priceAlertsEnabled {
 		return nil
 	}

@@ -20,12 +20,9 @@ var messages = map[string]map[string]string{
 		"start_now":       "%s зараз %s",
 		"start_day":       "%s за добу",
 		"start_ask":       "Написати, коли %s зрушить на %s?",
-		"start_poll":      "Перевіряю ціни кожні 15 секунд.",
 		"start_own":       "Або напиши свою ціну: `btc %s`",
-		"start_more":      "Зведення раз на день, мова · Language: /settings",
 		"start_wait":      "Збираю свіжі ціни. Натисни «Оновити» за кілька секунд.",
 		"subscribe_first": "⚠️ Спершу увімкни підписку: /subscribe",
-		"price_hdr":       "💰 *Курси криптовалют:*",
 		"interval_m":      "⚙️ *Обери частоту повідомлень:*",
 		"interval_set":    "✅ Тепер я буду надсилати курс кожні %s.",
 		"lang_sel":        "🌍 *Обери мову:*",
@@ -47,12 +44,9 @@ var messages = map[string]map[string]string{
 		"start_now":       "%s is at %s now",
 		"start_day":       "%s in 24 hours",
 		"start_ask":       "Want a message when %s moves by %s?",
-		"start_poll":      "I check prices every 15 seconds.",
 		"start_own":       "Or send your own price: `btc %s`",
-		"start_more":      "Daily summary, language: /settings",
 		"start_wait":      "Collecting fresh prices. Tap Update in a few seconds.",
 		"subscribe_first": "⚠️ Please subscribe first: /subscribe",
-		"price_hdr":       "💰 *Cryptocurrency rates:*",
 		"interval_m":      "⚙️ *Choose alert frequency:*",
 		"interval_set":    "✅ Now I will send the rates every %s.",
 		"lang_sel":        "🌍 *Select your language:*",
@@ -74,12 +68,9 @@ var messages = map[string]map[string]string{
 		"start_now":       "%s сейчас %s",
 		"start_day":       "%s за сутки",
 		"start_ask":       "Написать, когда %s сдвинется на %s?",
-		"start_poll":      "Проверяю цены каждые 15 секунд.",
 		"start_own":       "Или напиши свою цену: `btc %s`",
-		"start_more":      "Сводка раз в день, язык · Language: /settings",
 		"start_wait":      "Собираю свежие цены. Нажми «Обновить» через несколько секунд.",
 		"subscribe_first": "⚠️ Сначала включи подписку: /subscribe",
-		"price_hdr":       "💰 *Курсы криптовалют:*",
 		"interval_m":      "⚙️ *Выбери частоту уведомлений:*",
 		"interval_set":    "✅ Теперь я буду присылать курс каждые %s.",
 		"lang_sel":        "🌍 *Выбери язык:*",
@@ -118,46 +109,45 @@ func Text(language, key string) string {
 }
 
 // RefreshKeyboard створює кнопку ручного оновлення курсу.
-func RefreshKeyboard(language string) *tgbotapi.InlineKeyboardMarkup {
-	keyboard := tgbotapi.NewInlineKeyboardMarkup(
-		tgbotapi.NewInlineKeyboardRow(
-			tgbotapi.NewInlineKeyboardButtonData(Text(language, "btn_upd"), "refresh_price"),
+func RefreshKeyboard(language string) *Keyboard {
+	return newKeyboard(
+		buttonRow(
+			newButton(Text(language, "btn_upd"), "refresh_price"),
 		),
 	)
-	return &keyboard
 }
 
 // IntervalKeyboard створює клавіатуру доступних інтервалів сповіщень.
-func IntervalKeyboard(language string) tgbotapi.InlineKeyboardMarkup {
+func IntervalKeyboard(language string) *Keyboard {
 	minutes := Text(language, "unit_m")
 	hours := Text(language, "unit_h")
-	return tgbotapi.NewInlineKeyboardMarkup(
-		tgbotapi.NewInlineKeyboardRow(
-			tgbotapi.NewInlineKeyboardButtonData("1 "+minutes, "int_1"),
-			tgbotapi.NewInlineKeyboardButtonData("5 "+minutes, "int_5"),
-			tgbotapi.NewInlineKeyboardButtonData("10 "+minutes, "int_10"),
+	return newKeyboard(
+		buttonRow(
+			newButton("1 "+minutes, "int_1"),
+			newButton("5 "+minutes, "int_5"),
+			newButton("10 "+minutes, "int_10"),
 		),
-		tgbotapi.NewInlineKeyboardRow(
-			tgbotapi.NewInlineKeyboardButtonData("15 "+minutes, "int_15"),
-			tgbotapi.NewInlineKeyboardButtonData("30 "+minutes, "int_30"),
-			tgbotapi.NewInlineKeyboardButtonData("1 "+hours, "int_60"),
+		buttonRow(
+			newButton("15 "+minutes, "int_15"),
+			newButton("30 "+minutes, "int_30"),
+			newButton("1 "+hours, "int_60"),
 		),
-		tgbotapi.NewInlineKeyboardRow(
-			tgbotapi.NewInlineKeyboardButtonData("3 "+hours, "int_180"),
-			tgbotapi.NewInlineKeyboardButtonData("6 "+hours, "int_360"),
-			tgbotapi.NewInlineKeyboardButtonData("12 "+hours, "int_720"),
-			tgbotapi.NewInlineKeyboardButtonData("24 "+hours, "int_1440"),
+		buttonRow(
+			newButton("3 "+hours, "int_180"),
+			newButton("6 "+hours, "int_360"),
+			newButton("12 "+hours, "int_720"),
+			newButton("24 "+hours, "int_1440"),
 		),
 	)
 }
 
 // LanguageKeyboard створює клавіатуру підтримуваних мов.
-func LanguageKeyboard() tgbotapi.InlineKeyboardMarkup {
-	return tgbotapi.NewInlineKeyboardMarkup(
-		tgbotapi.NewInlineKeyboardRow(
-			tgbotapi.NewInlineKeyboardButtonData("🇺🇦 UA", "setlang_ua"),
-			tgbotapi.NewInlineKeyboardButtonData("🇺🇸 EN", "setlang_en"),
-			tgbotapi.NewInlineKeyboardButtonData("🇷🇺 RU", "setlang_ru"),
+func LanguageKeyboard() *Keyboard {
+	return newKeyboard(
+		buttonRow(
+			newButton("🇺🇦 UA", "setlang_ua"),
+			newButton("🇺🇸 EN", "setlang_en"),
+			newButton("🇷🇺 RU", "setlang_ru"),
 		),
 	)
 }

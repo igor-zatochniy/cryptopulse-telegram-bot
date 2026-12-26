@@ -13,6 +13,7 @@ import (
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 
 	appmetrics "github.com/igor-zatochniy/cryptopulse-telegram-bot/internal/metrics"
+	apptelegram "github.com/igor-zatochniy/cryptopulse-telegram-bot/internal/telegram"
 ) // --- ТИПИ ДАНИХ І КЕШ ІЗ СИНХРОНІЗАЦІЄЮ ---
 
 type Subscriber struct {
@@ -153,9 +154,9 @@ type App struct {
 	// по 2 секунди кожна; саме опитування лишається запасним шляхом.
 	updateSignals []chan struct{}
 	replySignal   chan struct{}
-	producerMu         sync.Mutex
-	producerWG         sync.WaitGroup
-	shuttingDown       bool
+	producerMu    sync.Mutex
+	producerWG    sync.WaitGroup
+	shuttingDown  bool
 }
 
 func (a *App) lockDatabase() *sql.DB {
@@ -179,7 +180,7 @@ var errJobOwnershipLost = errors.New("job ownership lost")
 
 // --- БЕЗПЕЧНІ ОБГОРТКИ ДЛЯ TELEGRAM ---
 
-func (a *App) sendSafeMessage(ctx context.Context, chatID int64, text string, markup interface{}) {
+func (a *App) sendSafeMessage(ctx context.Context, chatID int64, text string, markup *apptelegram.Keyboard) {
 	if collector := telegramReplyCollectorFromContext(ctx); collector != nil {
 		encodedMarkup, err := encodeTelegramReplyMarkup(markup)
 		if err != nil {
@@ -203,48 +204,6 @@ func (a *App) sendSafeMessage(ctx context.Context, chatID int64, text string, ma
 	if _, err := a.bot.Send(msg); err != nil {
 		appmetrics.TelegramSendErrorsTotal.WithLabelValues("interactive_message").Inc()
 		slog.Error("failed to send message", "chat_id", chatID, "error", a.safeTelegramError(err))
-	}
-}
-
-func (a *App) editSafeMessage(
-	ctx context.Context,
-	chatID int64,
-	messageID int,
-	text string,
-	markup *tgbotapi.InlineKeyboardMarkup,
-) {
-	if collector := telegramReplyCollectorFromContext(ctx); collector != nil {
-		encodedMarkup, err := encodeTelegramReplyMarkup(markup)
-		if err != nil {
-			collector.setError(err)
-			return
-		}
-		collector.add(TelegramReply{
-			Operation:   telegramReplyEditMessage,
-			ChatID:      chatID,
-			MessageID:   messageID,
-			Text:        text,
-			ReplyMarkup: encodedMarkup,
-		})
-		return
-	}
-
-	edit := tgbotapi.NewEditMessageText(chatID, messageID, text)
-	edit.ParseMode = "Markdown"
-	if markup != nil {
-		edit.ReplyMarkup = markup
-	}
-	if _, err := a.bot.Send(edit); err != nil {
-		appmetrics.TelegramSendErrorsTotal.WithLabelValues("interactive_edit").Inc()
-		slog.Error(
-			"failed to edit message",
-			"message_id",
-			messageID,
-			"chat_id",
-			chatID,
-			"error",
-			a.safeTelegramError(err),
-		)
 	}
 }
 

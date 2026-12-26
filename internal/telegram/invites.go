@@ -57,26 +57,24 @@ func InviteText(lang, key string) string {
 	return inviteMessages["ua"][key]
 }
 
-func inviteButton(lang string) tgbotapi.InlineKeyboardButton {
-	return tgbotapi.NewInlineKeyboardButtonData(InviteText(lang, "btn_invite"), InviteCallback)
+func inviteButton(lang string) Button {
+	return newButton(InviteText(lang, "btn_invite"), InviteCallback)
 }
 
 // InviteKeyboard відкриває вибір чату в Telegram із готовим текстом і посиланням.
-func InviteKeyboard(lang, link string) *tgbotapi.InlineKeyboardMarkup {
+func InviteKeyboard(lang, link string) *Keyboard {
 	// Telegram показує + у тексті буквально, тому пробіл кодуємо як %20.
 	share := "https://t.me/share/url?" + strings.ReplaceAll(url.Values{"url": {link}, "text": {InviteText(lang, "share")}}.Encode(), "+", "%20")
-	keyboard := tgbotapi.NewInlineKeyboardMarkup(
-		tgbotapi.NewInlineKeyboardRow(tgbotapi.NewInlineKeyboardButtonURL(InviteText(lang, "btn_send"), share)),
-		tgbotapi.NewInlineKeyboardRow(tgbotapi.NewInlineKeyboardButtonData(AlertText(lang, "mine"), AlertListCallback), settingsButton(lang)),
+	return newKeyboard(
+		buttonRow(primary(Button{InlineKeyboardButton: tgbotapi.NewInlineKeyboardButtonURL(InviteText(lang, "btn_send"), share)})),
+		buttonRow(newButton(AlertText(lang, "mine"), AlertListCallback), settingsButton(lang)),
 	)
-	return &keyboard
 }
 
 // InviteEarnedKeyboard — що зробити з новими місцями.
-func InviteEarnedKeyboard(lang string) *tgbotapi.InlineKeyboardMarkup {
-	keyboard := tgbotapi.NewInlineKeyboardMarkup(tgbotapi.NewInlineKeyboardRow(
-		tgbotapi.NewInlineKeyboardButtonData(AlertText(lang, "btn_new"), AlertCoinPrefix+AlertCoins[0]), inviteButton(lang)))
-	return &keyboard
+func InviteEarnedKeyboard(lang string) *Keyboard {
+	return newKeyboard(buttonRow(
+		primary(newButton(AlertText(lang, "btn_new"), AlertCoinPrefix+AlertCoins[0])), inviteButton(lang)))
 }
 
 // SwapOption — алерт, який можна прибрати, щоб звільнити місце.
@@ -86,16 +84,15 @@ type SwapOption struct {
 }
 
 // LimitKeyboard — вихід, коли всі місця зайняті: замінити алерт, отримати нові місця або відкрити список.
-func LimitKeyboard(lang string, options []SwapOption, gift int) *tgbotapi.InlineKeyboardMarkup {
-	var rows [][]tgbotapi.InlineKeyboardButton
+func LimitKeyboard(lang string, options []SwapOption, gift int) *Keyboard {
+	var rows [][]Button
 	for _, option := range options {
-		rows = append(rows, tgbotapi.NewInlineKeyboardRow(tgbotapi.NewInlineKeyboardButtonData("✕ "+option.Label, option.Callback)))
+		rows = append(rows, buttonRow(newButton("✕ "+option.Label, option.Callback)))
 	}
 	if gift > 0 {
-		rows = append(rows, tgbotapi.NewInlineKeyboardRow(
-			tgbotapi.NewInlineKeyboardButtonData(fmt.Sprintf(InviteText(lang, "btn_places"), gift), InviteCallback)))
+		rows = append(rows, buttonRow(
+			primary(newButton(fmt.Sprintf(InviteText(lang, "btn_places"), gift), InviteCallback))))
 	}
-	rows = append(rows, tgbotapi.NewInlineKeyboardRow(alertListButton(lang)))
-	keyboard := tgbotapi.NewInlineKeyboardMarkup(rows...)
-	return &keyboard
+	rows = append(rows, buttonRow(alertListButton(lang)))
+	return newKeyboard(rows...)
 }

@@ -2,8 +2,6 @@ package telegram
 
 import (
 	"fmt"
-
-	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 )
 
 // Callback-и налаштувань містять нове значення, тому повторне натискання нічого не псує.
@@ -54,28 +52,27 @@ func nextLanguage(lang string) string {
 }
 
 // SettingsKeyboard — рядок на кожне налаштування з поточним значенням.
-func SettingsKeyboard(lang, digest string, quietNights, alertsEnabled, canInvite bool) *tgbotapi.InlineKeyboardMarkup {
+func SettingsKeyboard(lang, digest string, quietNights, alertsEnabled, canInvite bool) *Keyboard {
 	night, nightCallback := "night_loud", SettingsQuietOnCallback
 	if quietNights {
 		night, nightCallback = "night_quiet", SettingsQuietOffCallback
 	}
-	rows := [][]tgbotapi.InlineKeyboardButton{
-		tgbotapi.NewInlineKeyboardRow(tgbotapi.NewInlineKeyboardButtonData(fmt.Sprintf(SettingsText(lang, "digest"), digest), DigestMenuCallback)),
-		tgbotapi.NewInlineKeyboardRow(tgbotapi.NewInlineKeyboardButtonData(
+	rows := [][]Button{
+		buttonRow(newButton(fmt.Sprintf(SettingsText(lang, "digest"), digest), DigestMenuCallback)),
+		buttonRow(newButton(
 			fmt.Sprintf(SettingsText(lang, "night"), SettingsText(lang, night)), nightCallback)),
-		tgbotapi.NewInlineKeyboardRow(tgbotapi.NewInlineKeyboardButtonData(SettingsText(lang, "language"), SettingsLanguagePrefix+nextLanguage(lang))),
+		buttonRow(newButton(SettingsText(lang, "language"), SettingsLanguagePrefix+nextLanguage(lang))),
 	}
 	if alertsEnabled {
-		row := tgbotapi.NewInlineKeyboardRow(tgbotapi.NewInlineKeyboardButtonData(DigestText(lang, "btn_mine"), AlertListCallback))
+		row := buttonRow(newButton(DigestText(lang, "btn_mine"), AlertListCallback))
 		if canInvite {
 			row = append(row, inviteButton(lang))
 		}
 		rows = append(rows, row)
 	}
-	keyboard := tgbotapi.NewInlineKeyboardMarkup(rows...)
-	return &keyboard
+	return newKeyboard(rows...)
 }
 
-func settingsButton(lang string) tgbotapi.InlineKeyboardButton {
-	return tgbotapi.NewInlineKeyboardButtonData(SettingsText(lang, "title"), SettingsCallback)
+func settingsButton(lang string) Button {
+	return newButton(SettingsText(lang, "title"), SettingsCallback)
 }

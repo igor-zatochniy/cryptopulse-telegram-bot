@@ -24,6 +24,8 @@ const (
 	digestCatchUpMinutes = 180
 	// Попередня версія коду не знає digest_minute і бере інтервал: одне повідомлення на добу.
 	digestIntervalMinutes = 24 * 60
+	// Скільки перших алертів чату супроводжує пропозиція надсилати ціни щоранку: одне натискання ставить до двох.
+	digestOfferAlerts = 2
 )
 
 // subscription — налаштування розсилки чату. digestMinute < 0 означає курс за інтервалом.
@@ -85,17 +87,22 @@ func (a *App) scheduleScreen(lang string, current subscription, now time.Time) s
 			keyboard: apptelegram.ScheduleKeyboard(lang, -1),
 		}
 	}
-	next := "next_today"
-	switch {
-	case current.digestMinute == 0:
-		next = "next_midnight"
-	case a.kyivMinute(now) >= current.digestMinute:
-		next = "next_tomorrow"
-	}
 	return screen{
 		text: "*" + fmt.Sprintf(apptelegram.DigestText(lang, "daily"), apptelegram.FormatDigestMinute(current.digestMinute)) + "*\n" +
-			apptelegram.DigestText(lang, "daily_note") + "\n\n" + apptelegram.DigestText(lang, next),
+			apptelegram.DigestText(lang, "daily_note") + "\n\n" + apptelegram.DigestText(lang, a.nextDigest(current.digestMinute, now)),
 		keyboard: apptelegram.ScheduleKeyboard(lang, current.digestMinute),
+	}
+}
+
+// nextDigest — ключ тексту про те, коли прийде наступне зведення.
+func (a *App) nextDigest(minute int, now time.Time) string {
+	switch {
+	case minute == 0:
+		return "next_midnight"
+	case a.kyivMinute(now) >= minute:
+		return "next_tomorrow"
+	default:
+		return "next_today"
 	}
 }
 
@@ -159,6 +166,8 @@ func (a *App) digestCallbackScreen(ctx context.Context, db databaseExecutor, cha
 		if err := a.subscribe(ctx, db, chatID, lang); err != nil {
 			return screen{}, err
 		}
+	case data == apptelegram.DigestAcceptCallback:
+		return a.acceptDigestScreen(ctx, db, chatID, lang)
 	case data == apptelegram.DigestHoursCallback, data == apptelegram.DigestOftenCallback:
 		current, err := a.loadSubscription(ctx, db, chatID)
 		if err != nil {
@@ -183,6 +192,41 @@ func (a *App) digestCallbackScreen(ctx context.Context, db databaseExecutor, cha
 		return screen{}, nil
 	}
 	return a.subscriptionScreen(ctx, db, chatID, lang)
+}
+
+// acceptDigestScreen вмикає ціни щоранку після згоди під новим алертом. Чинну розсилку не змінює:
+// кнопка могла лишитися в давньому повідомленні.
+func (a *App) acceptDigestScreen(ctx context.Context, db databaseExecutor, chatID int64, lang string) (screen, error) {
+	current, err := a.loadSubscription(ctx, db, chatID)
+	if err == nil && !current.subscribed {
+		if err = a.subscribe(ctx, db, chatID, lang); err == nil {
+			err = a.setDigestMinute(ctx, db, chatID, apptelegram.DefaultDigestMinute)
+		}
+		current.digestMinute = apptelegram.DefaultDigestMinute
+	}
+	if err != nil {
+		return screen{}, err
+	}
+	now := time.Now()
+	if current.digestMinute < 0 {
+		return a.scheduleScreen(lang, current, now), nil
+	}
+	return screen{
+		text: "*" + fmt.Sprintf(apptelegram.DigestText(lang, "daily"), apptelegram.FormatDigestMinute(current.digestMinute)) + "*\n" +
+			apptelegram.DigestText(lang, "accepted_note") + " " + apptelegram.DigestText(lang, a.nextDigest(current.digestMinute, now)),
+		keyboard: apptelegram.DigestAcceptedKeyboard(lang),
+	}, nil
+}
+
+// shouldOfferDigest: питаємо лише про перші алерти чату без розсилки, щоб не повторювати запитання щоразу.
+func shouldOfferDigest(ctx context.Context, db databaseExecutor, chatID int64) (bool, error) {
+	if chatID < 0 {
+		return false, nil
+	}
+	var offer bool
+	err := db.QueryRowContext(ctx, `SELECT NOT EXISTS (SELECT 1 FROM subscribers WHERE chat_id = $1 AND is_subscribed)
+		AND (SELECT count(*) FROM price_alerts WHERE chat_id = $1) <= $2`, chatID, digestOfferAlerts).Scan(&offer)
+	return offer, err
 }
 
 // scheduleCommandScreen відповідає на /interval і /time; аргумент задає точний час зведення.

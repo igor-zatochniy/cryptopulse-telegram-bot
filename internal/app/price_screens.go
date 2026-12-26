@@ -1,11 +1,12 @@
 package app
 
 import (
+	"context"
 	"fmt"
+	"math"
+	"slices"
 	"strings"
 	"time"
-
-	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 
 	apptelegram "github.com/igor-zatochniy/cryptopulse-telegram-bot/internal/telegram"
 )
@@ -20,7 +21,7 @@ var alertLevelPercents = []float64{5, 10, 20}
 // screen — текст разом із кнопками; той самий екран можна надіслати або показати на місці попереднього.
 type screen struct {
 	text     string
-	keyboard *tgbotapi.InlineKeyboardMarkup
+	keyboard *apptelegram.Keyboard
 	// card замінює текст малюнком; text лишається запасним варіантом.
 	card *messageCard
 	// ownMessage — довгий екран, який не показуємо під чужою карткою, а надсилаємо окремо.
@@ -49,7 +50,7 @@ func (a *App) startScreen(chatID int64, lang string, now time.Time) screen {
 			keyboard = apptelegram.AlertHomeKeyboard(lang)
 		}
 		return screen{
-			text:     apptelegram.Text(lang, "start_wait") + "\n\n" + apptelegram.Text(lang, "start_more"),
+			text:     apptelegram.Text(lang, "start_wait"),
 			keyboard: keyboard,
 		}
 	}
@@ -81,24 +82,24 @@ func (a *App) startScreen(chatID int64, lang string, now time.Time) screen {
 		}
 		lines = append(lines, line)
 	}
-	updated := a.priceTimeLines(lang, oldest, now)
-	lines = append(lines, updated...)
-	more := []string{"", apptelegram.Text(lang, "start_more")}
+	lines = append(lines, a.priceTimeLines(lang, oldest, now)...)
 	if !a.priceAlertsEnabled {
-		return screen{text: strings.Join(append(lines, more...), "\n"), keyboard: apptelegram.RefreshKeyboard(lang)}
+		return screen{text: strings.Join(lines, "\n"), keyboard: apptelegram.RefreshKeyboard(lang)}
 	}
 
-	offer := []string{
-		"*" + fmt.Sprintf(apptelegram.Text(lang, "start_ask"), startCoin, "5%") + "*",
-		apptelegram.Text(lang, "start_poll"),
-	}
-	if chatID > 0 {
-		offer = append(offer, fmt.Sprintf(apptelegram.Text(lang, "start_own"), apptelegram.ExampleLevel(entry.Current)))
-	}
-	lines = append(append(append(lines, ""), offer...), more...)
 	levels := alertRange(entry.Current, startAlertPercent)
-	// Ціни вже намальовані на картці, тому підпис починається з пропозиції.
-	caption := append(append(append(offer, ""), updated...), more...)
+	ask := "*" + fmt.Sprintf(apptelegram.Text(lang, "start_ask"), startCoin, "5%") + "*"
+	// Ціни й рівні вже намальовані на картці, тому підпис — лише пропозиція.
+	caption := []string{ask}
+	lines = append(lines, "", ask,
+		apptelegram.AlertLevelName(lang, true, levels.Up)+" · "+apptelegram.AlertLevelName(lang, false, levels.Down))
+	if chatID > 0 {
+		own := fmt.Sprintf(apptelegram.Text(lang, "start_own"), apptelegram.ExampleLevel(entry.Current))
+		caption, lines = append(caption, own), append(lines, own)
+	}
+	if oldest.IsZero() || priceAge(now, oldest) > priceFreshnessLimit {
+		caption = append(caption, "", apptelegram.Text(lang, "stale_data"))
+	}
 	return screen{
 		text:     strings.Join(lines, "\n"),
 		keyboard: apptelegram.StartAlertKeyboard(lang, startCoin, levels),
@@ -151,8 +152,17 @@ func (a *App) alertLevelsScreen(chatID int64, lang, symbol, heading string, now 
 	}
 }
 
-// alertCreatedScreen підтверджує створення. pair — рівень з іншого боку ціни, який ще можна додати; 0, якщо його немає.
-func (a *App) alertCreatedScreen(lang, symbol string, alerts []priceAlert, pair float64) screen {
+func (a *App) confirmAlerts(ctx context.Context, db databaseExecutor, chatID int64, lang, symbol string, alerts []priceAlert, pair float64) (screen, error) {
+	offerDigest, err := shouldOfferDigest(ctx, db, chatID)
+	if err != nil {
+		return screen{}, err
+	}
+	return a.alertCreatedScreen(lang, symbol, alerts, pair, offerDigest), nil
+}
+
+// alertCreatedScreen підтверджує створення й пропонує один наступний крок.
+// pair — рівень з іншого боку ціни, який ще можна додати; 0, якщо його немає.
+func (a *App) alertCreatedScreen(lang, symbol string, alerts []priceAlert, pair float64, offerDigest bool) screen {
 	coin := coinLabel(symbol)
 	created := alerts[0]
 	ids := make([]int64, len(alerts))
@@ -160,21 +170,25 @@ func (a *App) alertCreatedScreen(lang, symbol string, alerts []priceAlert, pair 
 		ids[i] = alert.ID
 	}
 
-	lines := []string{"*" + apptelegram.AlertText(lang, "done") + "*", ""}
+	var watching string
 	switch {
 	case len(alerts) > 1:
 		up, down := max(alerts[0].Target, alerts[1].Target), min(alerts[0].Target, alerts[1].Target)
-		lines = append(lines, fmt.Sprintf(apptelegram.AlertText(lang, "watch_both"), coin,
-			apptelegram.FormatUSD(lang, up), apptelegram.FormatUSD(lang, down)))
+		watching = fmt.Sprintf(apptelegram.AlertText(lang, "watch_both"), coin,
+			apptelegram.FormatUSD(lang, up), apptelegram.FormatUSD(lang, down))
+		if usuallyTakesDays(alerts) {
+			watching += " " + apptelegram.AlertText(lang, "watch_soon")
+		}
 	case created.Percent > 0:
-		lines = append(lines, fmt.Sprintf(apptelegram.AlertText(lang, "watch_up"), coin, apptelegram.FormatUSD(lang, created.Target)))
+		watching = fmt.Sprintf(apptelegram.AlertText(lang, "watch_up"), coin, apptelegram.FormatUSD(lang, created.Target))
 	default:
-		lines = append(lines, fmt.Sprintf(apptelegram.AlertText(lang, "watch_down"), coin, apptelegram.FormatUSD(lang, created.Target)))
+		watching = fmt.Sprintf(apptelegram.AlertText(lang, "watch_down"), coin, apptelegram.FormatUSD(lang, created.Target))
 	}
+	lines := []string{"*" + apptelegram.AlertText(lang, "done") + "*", "", watching}
+
 	var card *messageCard
 	if entry, ok := a.priceCache.Load(symbol); ok {
 		card = a.watchingCard(lang, symbol, entry.Current, alerts, time.Now().UTC())
-		lines = append(lines, fmt.Sprintf(apptelegram.AlertText(lang, "watch_now"), apptelegram.FormatUSD(lang, entry.Current)))
 		// Рівень, який ціна вже пройшла, не пропонуємо.
 		if pair > 0 && (pair > entry.Current) != (pair > created.Target) {
 			pair = 0
@@ -183,16 +197,26 @@ func (a *App) alertCreatedScreen(lang, symbol string, alerts []priceAlert, pair 
 	if len(alerts) > 1 {
 		pair = 0
 	}
-	if pair > 0 {
-		ask := "ask_down"
-		if pair > created.Target {
-			ask = "ask_up"
-		}
-		lines = append(lines, "", apptelegram.AlertText(lang, ask))
+	switch {
+	case pair > created.Target:
+		lines = append(lines, "", apptelegram.AlertText(lang, "ask_up"))
+	case pair > 0:
+		lines = append(lines, "", apptelegram.AlertText(lang, "ask_down"))
+	case offerDigest:
+		lines = append(lines, "", apptelegram.DigestText(lang, "offer"))
 	}
 	return screen{
 		text:     strings.Join(lines, "\n"),
-		keyboard: apptelegram.AlertCreatedKeyboard(lang, coin, ids, created.Target, pair),
+		keyboard: apptelegram.AlertCreatedKeyboard(lang, coin, ids, created.Target, pair, offerDigest),
 		card:     card,
 	}
+}
+
+// usuallyTakesDays: за останній рік BTC, ETH, SOL і BNB проходили 5% в один із боків за 2–5 днів (медіана).
+// Для інших відстаней строк інший, тому про нього не кажемо.
+func usuallyTakesDays(alerts []priceAlert) bool {
+	return !slices.ContainsFunc(alerts, func(alert priceAlert) bool {
+		distance := math.Abs(alert.Percent)
+		return distance < 4 || distance > 6
+	})
 }

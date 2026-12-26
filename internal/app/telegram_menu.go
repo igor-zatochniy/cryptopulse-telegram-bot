@@ -42,8 +42,11 @@ func (a *App) syncCommandMenu(ctx context.Context) {
 	}
 }
 
+// retiredMenuCommands працюють далі, але з меню прибрані: усе це є в налаштуваннях.
+var retiredMenuCommands = []string{"start", "invite", "subscribe", "unsubscribe", "interval", "language"}
+
 func menuCommands(lang string) []tgbotapi.BotCommand {
-	names := []string{"start", "alerts", "price", "settings", "invite", "subscribe", "unsubscribe", "interval", "language", "help"}
+	names := []string{"new", "alerts", "price", "settings", "help"}
 	commands := make([]tgbotapi.BotCommand, len(names))
 	for i, name := range names {
 		commands[i] = tgbotapi.BotCommand{Command: name, Description: apptelegram.CommandDescription(lang, name)}
@@ -55,7 +58,8 @@ func menuCommands(lang string) []tgbotapi.BotCommand {
 func withMenuCommands(existing, managed []tgbotapi.BotCommand) []tgbotapi.BotCommand {
 	result := slices.Clone(managed)
 	for _, command := range existing {
-		if !slices.ContainsFunc(managed, func(own tgbotapi.BotCommand) bool { return own.Command == command.Command }) {
+		if !slices.Contains(retiredMenuCommands, command.Command) &&
+			!slices.ContainsFunc(managed, func(own tgbotapi.BotCommand) bool { return own.Command == command.Command }) {
 			result = append(result, command)
 		}
 	}

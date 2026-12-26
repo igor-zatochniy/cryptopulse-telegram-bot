@@ -505,7 +505,7 @@ func (a *App) processNotificationJob(ctx context.Context, job NotificationJob) {
 	observeNotificationDelivery(job, "sent")
 }
 
-func (a *App) sendNotification(job NotificationJob, keyboard *tgbotapi.InlineKeyboardMarkup, silent bool) (int, error) {
+func (a *App) sendNotification(job NotificationJob, keyboard *apptelegram.Keyboard, silent bool) (int, error) {
 	text := notificationMessageForDelivery(job, time.Now().UTC())
 	if card := decodeMessageCard(job.Card); card != nil {
 		card.silent = silent

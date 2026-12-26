@@ -82,8 +82,8 @@ func (a *App) textRequestScreen(ctx context.Context, db databaseExecutor, update
 	if problem != "" {
 		return a.levelProblemScreen(ctx, db, chatID, lang, symbol, problem, levels, pair)
 	}
-	reply := a.alertCreatedScreen(lang, symbol, alerts, pair)
-	if request.InUAH {
+	reply, err := a.confirmAlerts(ctx, db, chatID, lang, symbol, alerts, pair)
+	if err == nil && request.InUAH {
 		// Показуємо число, яке написала людина, а не перераховане назад з округленого рівня.
 		named := slices.MinFunc(inHryvnia, func(x, y float64) int {
 			return cmp.Compare(math.Abs(x/rate-target), math.Abs(y/rate-target))
@@ -92,7 +92,7 @@ func (a *App) textRequestScreen(ctx context.Context, db databaseExecutor, update
 			apptelegram.FormatUAH(lang, rate), apptelegram.FormatUSD(lang, target))
 		reply.text = strings.Replace(reply.text, "\n\n", "\n\n"+converted+"\n", 1)
 	}
-	return reply, nil
+	return reply, err
 }
 
 // requestedLevel вибирає монету й те прочитання числа, яке ближче до поточної ціни. Число без монети

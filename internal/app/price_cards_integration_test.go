@@ -105,6 +105,7 @@ func tapPhotoForTest(t *testing.T, a *App, updateID int, chatID int64, data stri
 
 func TestIntegrationCardFollowsTheWholeAlertFlow(t *testing.T) {
 	a, db, telegram := newCardApp(t)
+	plain := map[string]bool{"levels": true, "undo": true} // Вибір рівня: підказувати нічого.
 	step := func(name, method, text, markup string, photo bool) {
 		t.Helper()
 		deliverAllRepliesForTest(t, a)
@@ -112,6 +113,10 @@ func TestIntegrationCardFollowsTheWholeAlertFlow(t *testing.T) {
 		if len(calls) != 1 || calls[0].method != method || !strings.Contains(calls[0].text, text) ||
 			!strings.Contains(calls[0].markup, markup) || (calls[0].photoBytes > 10000) != photo {
 			t.Fatalf("%s: %+v", name, calls)
+		}
+		// Колір кнопки має дійти в кожному виді запиту: нове фото, текст, заміна картинки й підпису.
+		if colored := strings.Contains(calls[0].markup, `"style":"primary"`); colored == plain[name] {
+			t.Errorf("%s: blue button = %v: %s", name, colored, calls[0].markup)
 		}
 	}
 

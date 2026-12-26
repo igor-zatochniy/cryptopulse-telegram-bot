@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
+	apptelegram "github.com/igor-zatochniy/cryptopulse-telegram-bot/internal/telegram"
 )
 
 type quoteTransport func(request *http.Request) string
@@ -35,7 +35,7 @@ func newScreenTestApp(now time.Time) *App {
 	return a
 }
 
-func keyboardData(keyboard *tgbotapi.InlineKeyboardMarkup) string {
+func keyboardData(keyboard *apptelegram.Keyboard) string {
 	var data []string
 	for _, row := range keyboard.InlineKeyboard {
 		for _, button := range row {
@@ -52,13 +52,60 @@ func TestStartScreenOffersOneTapAlertAtShownPrice(t *testing.T) {
 	got := newScreenTestApp(now).startScreen(1, "ua", now.Add(5*time.Second))
 	want := "*BTC зараз $62 274*\n2 848 431 ₴ · ▲ 1.84% за добу\n\n" +
 		"ETH $1 720 · ▼ 0.62%\nSOL $142.10 · 0.00%\nBNB $571.20\n🕒 _Дані станом на 12:00:00 (Київ)_\n\n" +
-		"*Написати, коли BTC зрушить на 5%?*\nПеревіряю ціни кожні 15 секунд.\nАбо напиши свою ціну: `btc 69000`\n\n" +
-		"Зведення раз на день, мова · Language: /settings"
+		"*Написати, коли BTC зрушить на 5%?*\n▲ $65 388 · ▼ $59 161\nАбо напиши свою ціну: `btc 69000`"
 	if plainSpaces(got.text) != want {
 		t.Errorf("start text:\n%s\nwant:\n%s", plainSpaces(got.text), want)
 	}
-	if data := keyboardData(got.keyboard); data != "alerts_set_BTC_65388_59161 alerts_set_BTC_59161_65388 alerts_both_BTC_65388_59161 alerts_coin_BTC" {
+	if data := keyboardData(got.keyboard); data != "alerts_both_BTC_65388_59161 alerts_set_BTC_65388_59161 alerts_set_BTC_59161_65388 alerts_coin_BTC" {
 		t.Errorf("start buttons: %s", data)
+	}
+}
+
+func TestConfirmationAsksOneQuestion(t *testing.T) {
+	a := newScreenTestApp(time.Now().UTC())
+	up := priceAlert{ID: 1, Symbol: "BTCUSDT", Percent: 5, Target: 65388}
+	down := priceAlert{ID: 2, Symbol: "BTCUSDT", Percent: -5, Target: 59161}
+	far := priceAlert{ID: 3, Symbol: "BTCUSDT", Percent: 20, Target: 74729}
+	const done = "*Готово. Графіки можна закрити*\n\n"
+	for name, tc := range map[string]struct {
+		alerts      []priceAlert
+		pair        float64
+		offerDigest bool
+		text, data  string
+	}{
+		"both levels": {
+			[]priceAlert{up, down}, 0, true,
+			"Напишу, коли BTC дійде до *$65 388* або впаде до *$59 161*. Зазвичай на це йде кілька днів.\n\nНадсилати ціни щоранку о 9:00, без звуку?",
+			"digest_accept alerts_undo_BTC_1_2 alerts_list",
+		},
+		"both levels, summary is on": {
+			[]priceAlert{up, down}, 0, false,
+			"Напишу, коли BTC дійде до *$65 388* або впаде до *$59 161*. Зазвичай на це йде кілька днів.",
+			"alerts_undo_BTC_1_2 alerts_list",
+		},
+		"a far level has no promised time": {
+			[]priceAlert{far, down}, 0, false,
+			"Напишу, коли BTC дійде до *$74 729* або впаде до *$59 161*.",
+			"alerts_undo_BTC_3_2 alerts_list",
+		},
+		"one level": {
+			[]priceAlert{up}, 59161, true,
+			"Напишу, коли BTC дійде до *$65 388*.\n\nА якщо ціна піде вниз?",
+			"alerts_both_BTC_65388_59161 digest_accept alerts_undo_BTC_1 alerts_list",
+		},
+		"the other level is already behind": {
+			[]priceAlert{down}, 62000, true,
+			"Напишу, коли BTC впаде до *$59 161*.\n\nНадсилати ціни щоранку о 9:00, без звуку?",
+			"digest_accept alerts_undo_BTC_2 alerts_list",
+		},
+	} {
+		got := a.alertCreatedScreen("ua", "BTCUSDT", tc.alerts, tc.pair, tc.offerDigest)
+		if text := plainSpaces(got.text); text != done+tc.text {
+			t.Errorf("%s:\n%s\nwant:\n%s", name, text, done+tc.text)
+		}
+		if data := keyboardData(got.keyboard); data != tc.data {
+			t.Errorf("%s buttons: %s, want %s", name, data, tc.data)
+		}
 	}
 }
 

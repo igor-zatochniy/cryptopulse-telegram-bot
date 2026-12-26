@@ -87,7 +87,7 @@ func TestIntegrationButtonCreatesAlertAtShownPriceInPlace(t *testing.T) {
 	if reply.operation != "edit_message" || reply.messageID != buttonMessageID {
 		t.Fatalf("confirmation is not shown in place: %+v", reply)
 	}
-	for _, want := range []string{"Готово. Графіки можна закрити", "дійде до *$65 388*", "Зараз $62 500", "А якщо ціна піде вниз?"} {
+	for _, want := range []string{"Готово. Графіки можна закрити", "дійде до *$65 388*", "А якщо ціна піде вниз?"} {
 		if !strings.Contains(reply.text, want) {
 			t.Errorf("confirmation has no %q: %s", want, reply.text)
 		}
@@ -107,7 +107,7 @@ func TestIntegrationButtonCreatesAlertAtShownPriceInPlace(t *testing.T) {
 	tapButtonForTest(t, a, 12, 701, "alerts_both_BTC_65388_59160")
 	assertSQLCount(t, db, 2, `SELECT COUNT(*) FROM price_alerts WHERE status = 'active'`)
 	both := onlyReplyForTest(t, db, 12)
-	if !strings.Contains(both.text, "дійде до *$65 388* або впаде до *$59 160*") || !strings.Contains(both.markup, "Скасувати обидва") {
+	if !strings.Contains(both.text, "дійде до *$65 388* або впаде до *$59 160*") || !strings.Contains(both.markup, "alerts_undo_BTC_1_2") {
 		t.Errorf("both confirmation: %+v", both)
 	}
 

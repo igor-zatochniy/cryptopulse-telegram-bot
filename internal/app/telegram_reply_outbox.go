@@ -109,24 +109,12 @@ func (a *App) flushCallbackAnswers(answers []telegramCallbackAnswer) {
 	}
 }
 
-func encodeTelegramReplyMarkup(markup interface{}) (string, error) {
+func encodeTelegramReplyMarkup(markup *apptelegram.Keyboard) (string, error) {
 	if markup == nil {
 		return "", nil
 	}
-
-	switch value := markup.(type) {
-	case tgbotapi.InlineKeyboardMarkup:
-		encoded, err := json.Marshal(value)
-		return string(encoded), err
-	case *tgbotapi.InlineKeyboardMarkup:
-		if value == nil {
-			return "", nil
-		}
-		encoded, err := json.Marshal(value)
-		return string(encoded), err
-	default:
-		return "", fmt.Errorf("unsupported Telegram reply markup type %T", markup)
-	}
+	encoded, err := json.Marshal(markup)
+	return string(encoded), err
 }
 
 func (a *App) replyWorker(ctx context.Context, wg *sync.WaitGroup) {
@@ -451,13 +439,11 @@ func (a *App) deferTelegramReply(ctx context.Context, job TelegramReplyJob, proc
 }
 
 func (a *App) sendTelegramReply(job TelegramReplyJob) (int, error) {
-	var markup *tgbotapi.InlineKeyboardMarkup
+	var markup *apptelegram.Keyboard
 	if job.ReplyMarkup.Valid && job.ReplyMarkup.String != "" {
-		var decoded tgbotapi.InlineKeyboardMarkup
-		if err := json.Unmarshal([]byte(job.ReplyMarkup.String), &decoded); err != nil {
+		if err := json.Unmarshal([]byte(job.ReplyMarkup.String), &markup); err != nil {
 			return 0, fmt.Errorf("decode Telegram reply markup: %w", err)
 		}
-		markup = &decoded
 	}
 
 	card := decodeMessageCard(job.Card)
@@ -471,7 +457,7 @@ func (a *App) sendTelegramReply(job TelegramReplyJob) (int, error) {
 		msg := tgbotapi.NewMessage(job.ChatID, job.Text)
 		msg.ParseMode = "Markdown"
 		if markup != nil {
-			msg.ReplyMarkup = *markup
+			msg.ReplyMarkup = markup
 		}
 		sentMessage, err := a.bot.Send(msg)
 		return sentMessage.MessageID, err
@@ -481,20 +467,17 @@ func (a *App) sendTelegramReply(job TelegramReplyJob) (int, error) {
 				return messageID, err
 			}
 		}
+		params, err := editParams(job.ChatID, job.MessageID, markup)
+		if err != nil {
+			return 0, err
+		}
+		params["parse_mode"] = "Markdown"
 		if job.PhotoMessage {
-			edit := tgbotapi.NewEditMessageCaption(job.ChatID, job.MessageID, job.Text)
-			edit.ParseMode = "Markdown"
-			edit.ReplyMarkup = markup
-			sentMessage, err := a.bot.Send(edit)
-			return sentMessage.MessageID, err
+			params["caption"] = job.Text
+			return sentMessageID(a.bot.MakeRequest("editMessageCaption", params))
 		}
-		edit := tgbotapi.NewEditMessageText(job.ChatID, job.MessageID, job.Text)
-		edit.ParseMode = "Markdown"
-		if markup != nil {
-			edit.ReplyMarkup = markup
-		}
-		sentMessage, err := a.bot.Send(edit)
-		return sentMessage.MessageID, err
+		params["text"] = job.Text
+		return sentMessageID(a.bot.MakeRequest("editMessageText", params))
 	default:
 		return 0, fmt.Errorf("unsupported Telegram reply operation %q", job.Operation)
 	}

@@ -310,7 +310,7 @@ func TestInteractiveRepliesAreCollectedWithoutCallingTelegram(t *testing.T) {
 	application := &App{}
 
 	application.sendSafeMessage(ctx, 42, "message", nil)
-	application.editSafeMessage(ctx, 42, 7, "edited", nil)
+	application.queueReply(ctx, TelegramReply{Operation: telegramReplyEditMessage, ChatID: 42, MessageID: 7, Text: "edited"}, nil)
 
 	if collector.err != nil {
 		t.Fatalf("collect replies: %v", collector.err)

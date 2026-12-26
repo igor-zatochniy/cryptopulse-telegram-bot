@@ -5,8 +5,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-
-	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 )
 
 // Callback-и розсилки: зведення раз на день або курс за інтервалом.
@@ -17,7 +15,9 @@ const (
 	DigestOftenCallback = "digest_often"
 	DigestOnCallback    = "digest_on"
 	DigestOffCallback   = "digest_off"
-	DigestTimePrefix    = "digest_at_"
+	// DigestAcceptCallback — згода на ціни щоранку одразу після алерта.
+	DigestAcceptCallback = "digest_accept"
+	DigestTimePrefix     = "digest_at_"
 )
 
 // DefaultDigestMinute — 09:00 за Києвом.
@@ -53,7 +53,9 @@ var digestMessages = map[string]map[string]string{
 		"bad_time": "Не зрозумів час", "bad_time_note": "Обери годину або напиши час так:\n`/time 07:30`",
 		"daily_note": "Ціни, зміна за добу й найближчий рівень. Раз на день, без звуку, за київським часом.",
 		"often":      "Курс кожні %s", "often_note": "Можна отримувати одне зведення на день: обери час.",
-		"off": "Розсилку вимкнено", "off_note": "Цінові алерти працюють далі.",
+		"offer": "Надсилати ціни щоранку о 9:00, без звуку?", "btn_accept": "Так, щоранку", "btn_mornings": "Ціни щоранку о 9:00",
+		"accepted_note": "Без звуку, за київським часом.",
+		"off":           "Розсилку вимкнено", "off_note": "Цінові алерти працюють далі.",
 		"btn_hours": "Інший час", "btn_often": "Частіше", "btn_off": "Вимкнути", "btn_on": "Увімкнути знову", "btn_time": "Змінити час", "btn_mine": "Мої алерти",
 		"night": "Уночі", "day": "За добу",
 		"reached": "%s %s дійшов до твого рівня %s", "reached_many": "%s спрацювали алерти: %s",
@@ -68,7 +70,9 @@ var digestMessages = map[string]map[string]string{
 		"bad_time": "I did not get the time", "bad_time_note": "Pick an hour or send the time like this:\n`/time 07:30`",
 		"daily_note": "Prices, 24 hour change and your nearest level. Once a day, silent, Kyiv time.",
 		"often":      "Prices every %s", "often_note": "You can get one summary a day instead: pick a time.",
-		"off": "Scheduled messages are off", "off_note": "Price alerts keep working.",
+		"offer": "Send you prices every morning at 9:00 Kyiv time, silently?", "btn_accept": "Yes, every morning", "btn_mornings": "Prices every morning at 9:00",
+		"accepted_note": "Silent, Kyiv time.",
+		"off":           "Scheduled messages are off", "off_note": "Price alerts keep working.",
 		"btn_hours": "Other time", "btn_often": "More often", "btn_off": "Turn off", "btn_on": "Turn on again", "btn_time": "Change time", "btn_mine": "My alerts",
 		"night": "Overnight", "day": "Over the past day",
 		"reached": "%s %s reached your level %s", "reached_many": "%s these alerts fired: %s",
@@ -83,7 +87,9 @@ var digestMessages = map[string]map[string]string{
 		"bad_time": "Не понял время", "bad_time_note": "Выбери час или напиши время так:\n`/time 07:30`",
 		"daily_note": "Цены, изменение за сутки и ближайший уровень. Раз в день, без звука, по киевскому времени.",
 		"often":      "Курс каждые %s", "often_note": "Можно получать одну сводку в день: выбери время.",
-		"off": "Рассылка выключена", "off_note": "Ценовые алерты работают дальше.",
+		"offer": "Присылать цены каждое утро в 9:00, без звука?", "btn_accept": "Да, каждое утро", "btn_mornings": "Цены каждое утро в 9:00",
+		"accepted_note": "Без звука, по киевскому времени.",
+		"off":           "Рассылка выключена", "off_note": "Ценовые алерты работают дальше.",
 		"btn_hours": "Другое время", "btn_often": "Чаще", "btn_off": "Выключить", "btn_on": "Включить снова", "btn_time": "Изменить время", "btn_mine": "Мои алерты",
 		"night": "Ночью", "day": "За сутки",
 		"reached": "%s %s дошёл до твоего уровня %s", "reached_many": "%s сработали алерты: %s",
@@ -128,41 +134,39 @@ func FormatInterval(lang string, minutes int) string {
 	return strconv.Itoa(minutes) + " " + Text(lang, "unit_m")
 }
 
-func digestButton(lang, key, callback string) tgbotapi.InlineKeyboardButton {
-	return tgbotapi.NewInlineKeyboardButtonData(DigestText(lang, key), callback)
+func digestButton(lang, key, callback string) Button {
+	return newButton(DigestText(lang, key), callback)
 }
 
 // ScheduleKeyboard — вибір часу зведення; current позначає вибраний, -1 — жодного.
-func ScheduleKeyboard(lang string, current int) *tgbotapi.InlineKeyboardMarkup {
+func ScheduleKeyboard(lang string, current int) *Keyboard {
 	rows := digestTimeRows(digestMinutes, 4, current, FormatDigestMinute)
-	keyboard := tgbotapi.NewInlineKeyboardMarkup(append(rows,
-		tgbotapi.NewInlineKeyboardRow(digestButton(lang, "btn_hours", DigestHoursCallback), digestButton(lang, "btn_often", DigestOftenCallback)),
-		tgbotapi.NewInlineKeyboardRow(digestButton(lang, "btn_off", DigestOffCallback), settingsButton(lang)))...)
-	return &keyboard
+	return newKeyboard(append(rows,
+		buttonRow(digestButton(lang, "btn_hours", DigestHoursCallback), digestButton(lang, "btn_often", DigestOftenCallback)),
+		buttonRow(digestButton(lang, "btn_off", DigestOffCallback), settingsButton(lang)))...)
 }
 
 // HoursKeyboard — усі години доби: ніч, ранок, день і вечір окремими рядами.
-func HoursKeyboard(lang string, current int) *tgbotapi.InlineKeyboardMarkup {
+func HoursKeyboard(lang string, current int) *Keyboard {
 	minutes := make([]int, 24)
 	for hour := range minutes {
 		minutes[hour] = hour * 60
 	}
 	rows := digestTimeRows(minutes, 6, current, func(minute int) string { return fmt.Sprintf("%02d", minute/60) })
-	keyboard := tgbotapi.NewInlineKeyboardMarkup(append(rows, tgbotapi.NewInlineKeyboardRow(
-		tgbotapi.NewInlineKeyboardButtonData(AlertText(lang, "back"), DigestMenuCallback)))...)
-	return &keyboard
+	return newKeyboard(append(rows, buttonRow(
+		newButton(AlertText(lang, "back"), DigestMenuCallback)))...)
 }
 
-func digestTimeRows(minutes []int, perRow, current int, name func(int) string) [][]tgbotapi.InlineKeyboardButton {
-	var rows [][]tgbotapi.InlineKeyboardButton
+func digestTimeRows(minutes []int, perRow, current int, name func(int) string) [][]Button {
+	var rows [][]Button
 	for chunk := range slices.Chunk(minutes, perRow) {
-		var row []tgbotapi.InlineKeyboardButton
+		var row []Button
 		for _, minute := range chunk {
 			label := name(minute)
 			if minute == current {
 				label = "• " + label
 			}
-			row = append(row, tgbotapi.NewInlineKeyboardButtonData(label, DigestTimePrefix+strconv.Itoa(minute)))
+			row = append(row, newButton(label, DigestTimePrefix+strconv.Itoa(minute)))
 		}
 		rows = append(rows, row)
 	}
@@ -170,39 +174,41 @@ func digestTimeRows(minutes []int, perRow, current int, name func(int) string) [
 }
 
 // IntervalMenuKeyboard — інтервали з виходом до вибору часу.
-func IntervalMenuKeyboard(lang string) *tgbotapi.InlineKeyboardMarkup {
+func IntervalMenuKeyboard(lang string) *Keyboard {
 	keyboard := IntervalKeyboard(lang)
-	keyboard.InlineKeyboard = append(keyboard.InlineKeyboard, tgbotapi.NewInlineKeyboardRow(
-		tgbotapi.NewInlineKeyboardButtonData(AlertText(lang, "back"), DigestMenuCallback)))
-	return &keyboard
+	keyboard.InlineKeyboard = append(keyboard.InlineKeyboard, buttonRow(
+		newButton(AlertText(lang, "back"), DigestMenuCallback)))
+	return keyboard
 }
 
 // IntervalSetKeyboard — дії після вибору інтервалу.
-func IntervalSetKeyboard(lang string) *tgbotapi.InlineKeyboardMarkup {
-	keyboard := tgbotapi.NewInlineKeyboardMarkup(tgbotapi.NewInlineKeyboardRow(
+func IntervalSetKeyboard(lang string) *Keyboard {
+	return newKeyboard(buttonRow(
 		digestButton(lang, "btn_time", DigestMenuCallback), digestButton(lang, "btn_off", DigestOffCallback)))
-	return &keyboard
+}
+
+// DigestAcceptedKeyboard — куди далі після згоди на ціни щоранку.
+func DigestAcceptedKeyboard(lang string) *Keyboard {
+	return newKeyboard(buttonRow(digestButton(lang, "btn_mine", AlertListCallback), digestButton(lang, "btn_time", DigestMenuCallback)))
 }
 
 // DigestKeyboard — дії під зведенням.
-func DigestKeyboard(lang string, alertsEnabled bool) *tgbotapi.InlineKeyboardMarkup {
-	first := tgbotapi.NewInlineKeyboardRow(tgbotapi.NewInlineKeyboardButtonData(Text(lang, "btn_upd"), "refresh_price"))
+func DigestKeyboard(lang string, alertsEnabled bool) *Keyboard {
+	first := buttonRow(newButton(Text(lang, "btn_upd"), "refresh_price"))
 	if alertsEnabled {
-		first = tgbotapi.NewInlineKeyboardRow(
+		first = buttonRow(
 			digestButton(lang, "btn_mine", AlertListCallback),
-			tgbotapi.NewInlineKeyboardButtonData(AlertText(lang, "btn_prices"), AlertHomeCallback))
+			newButton(AlertText(lang, "btn_prices"), AlertHomeCallback))
 	}
-	keyboard := tgbotapi.NewInlineKeyboardMarkup(first, tgbotapi.NewInlineKeyboardRow(
+	return newKeyboard(first, buttonRow(
 		digestButton(lang, "btn_time", DigestMenuCallback), digestButton(lang, "btn_off", DigestOffCallback)))
-	return &keyboard
 }
 
 // DigestOffKeyboard дає повернути розсилку одним натисканням.
-func DigestOffKeyboard(lang string, alertsEnabled bool) *tgbotapi.InlineKeyboardMarkup {
-	row := tgbotapi.NewInlineKeyboardRow(digestButton(lang, "btn_on", DigestOnCallback))
+func DigestOffKeyboard(lang string, alertsEnabled bool) *Keyboard {
+	row := buttonRow(digestButton(lang, "btn_on", DigestOnCallback))
 	if alertsEnabled {
 		row = append(row, digestButton(lang, "btn_mine", AlertListCallback))
 	}
-	keyboard := tgbotapi.NewInlineKeyboardMarkup(row, tgbotapi.NewInlineKeyboardRow(settingsButton(lang)))
-	return &keyboard
+	return newKeyboard(row, buttonRow(settingsButton(lang)))
 }

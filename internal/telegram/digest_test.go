@@ -4,8 +4,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-
-	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 )
 
 func TestDigestTextsExistInEveryLanguage(t *testing.T) {
@@ -83,7 +81,7 @@ func TestParseDigestTime(t *testing.T) {
 }
 
 func TestDigestKeyboardsWithoutAlertsHaveNoAlertButtons(t *testing.T) {
-	for name, keyboard := range map[string]*tgbotapi.InlineKeyboardMarkup{
+	for name, keyboard := range map[string]*Keyboard{
 		"digest": DigestKeyboard("ua", false), "off": DigestOffKeyboard("ua", false),
 	} {
 		for _, row := range keyboard.InlineKeyboard {

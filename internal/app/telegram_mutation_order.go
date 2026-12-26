@@ -30,7 +30,7 @@ func telegramMutationSetting(update tgbotapi.Update) string {
 			}
 		}
 		switch _, ok := digestMinuteFromCallback(query.Data); {
-		case query.Data == apptelegram.DigestOnCallback, query.Data == apptelegram.DigestOffCallback:
+		case query.Data == apptelegram.DigestOnCallback, query.Data == apptelegram.DigestOffCallback, query.Data == apptelegram.DigestAcceptCallback:
 			return "subscription"
 		case query.Data == apptelegram.SettingsQuietOnCallback, query.Data == apptelegram.SettingsQuietOffCallback:
 			return "quiet_nights"

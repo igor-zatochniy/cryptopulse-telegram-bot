@@ -83,7 +83,7 @@ func (a *App) sendScreen(ctx context.Context, chatID int64, reply screen) {
 	}, reply.keyboard)
 }
 
-func (a *App) queueReply(ctx context.Context, reply TelegramReply, keyboard *tgbotapi.InlineKeyboardMarkup) {
+func (a *App) queueReply(ctx context.Context, reply TelegramReply, keyboard *apptelegram.Keyboard) {
 	encodedMarkup, err := encodeTelegramReplyMarkup(keyboard)
 	reply.ReplyMarkup = encodedMarkup
 	if collector := telegramReplyCollectorFromContext(ctx); collector != nil {
@@ -183,7 +183,7 @@ func (a *App) createPercentAlertScreen(ctx context.Context, db databaseExecutor,
 		levels := []alertLevel{{Target: apptelegram.RoundPrice(alert.Target), Rising: percent > 0}}
 		return a.levelProblemScreen(ctx, db, chatID, lang, symbol, problem, levels, pair)
 	}
-	return a.alertCreatedScreen(lang, symbol, []priceAlert{alert}, pair), nil
+	return a.confirmAlerts(ctx, db, chatID, lang, symbol, []priceAlert{alert}, pair)
 }
 
 func (a *App) createLevelAlertsScreen(ctx context.Context, db databaseExecutor, updateID, chatID int64, lang, symbol string, levels []alertLevel, pair float64, replacing int64) (screen, error) {
@@ -194,7 +194,7 @@ func (a *App) createLevelAlertsScreen(ctx context.Context, db databaseExecutor, 
 	if problem != "" {
 		return a.levelProblemScreen(ctx, db, chatID, lang, symbol, problem, levels, pair)
 	}
-	return a.alertCreatedScreen(lang, symbol, alerts, pair), nil
+	return a.confirmAlerts(ctx, db, chatID, lang, symbol, alerts, pair)
 }
 
 func (a *App) levelProblemScreen(ctx context.Context, db databaseExecutor, chatID int64, lang, symbol, problem string, levels []alertLevel, pair float64) (screen, error) {

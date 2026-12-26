@@ -3,8 +3,6 @@ package telegram
 import (
 	"slices"
 	"strconv"
-
-	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 )
 
 // StatsPrefix — періоди звіту про джерела: stats_30 — за 30 днів, stats_0 — за весь час.
@@ -51,15 +49,14 @@ func StatsText(lang, key string) string {
 }
 
 // StatsKeyboard перемикає період звіту.
-func StatsKeyboard(lang string, current int) *tgbotapi.InlineKeyboardMarkup {
-	var row []tgbotapi.InlineKeyboardButton
+func StatsKeyboard(lang string, current int) *Keyboard {
+	var row []Button
 	for _, days := range statsDays {
 		label := StatsText(lang, "days_"+strconv.Itoa(days))
 		if days == current {
 			label = "• " + label
 		}
-		row = append(row, tgbotapi.NewInlineKeyboardButtonData(label, StatsPrefix+strconv.Itoa(days)))
+		row = append(row, newButton(label, StatsPrefix+strconv.Itoa(days)))
 	}
-	keyboard := tgbotapi.NewInlineKeyboardMarkup(row)
-	return &keyboard
+	return newKeyboard(row)
 }

@@ -45,6 +45,8 @@ func TestScreensCarryCardsAndKeepFullText(t *testing.T) {
 	down := priceAlert{ID: 2, Symbol: "BTCUSDT", Percent: -5, Base: 62274.4, Target: 59161}
 	for _, lang := range []string{"ua", "en", "ru"} {
 		up.Lang, down.Lang = lang, lang
+		one := a.alertCreatedScreen(lang, "BTCUSDT", []priceAlert{up}, 59161, true)
+		both := a.alertCreatedScreen(lang, "BTCUSDT", []priceAlert{up, down}, 0, true)
 		for name, tc := range map[string]struct {
 			card *messageCard
 			kind cards.Kind
@@ -52,8 +54,8 @@ func TestScreensCarryCardsAndKeepFullText(t *testing.T) {
 		}{
 			"start":     {a.startScreen(1, lang, now).card, cards.Start, a.startScreen(1, lang, now).text},
 			"levels":    {a.alertLevelsScreen(1, lang, "SOLUSDT", "", now).card, cards.Levels, a.alertLevelsScreen(1, lang, "SOLUSDT", "", now).text},
-			"one":       {a.alertCreatedScreen(lang, "BTCUSDT", []priceAlert{up}, 59161).card, cards.Watching, a.alertCreatedScreen(lang, "BTCUSDT", []priceAlert{up}, 59161).text},
-			"both":      {a.alertCreatedScreen(lang, "BTCUSDT", []priceAlert{up, down}, 0).card, cards.Watching, a.alertCreatedScreen(lang, "BTCUSDT", []priceAlert{up, down}, 0).text},
+			"one":       {one.card, cards.Watching, one.text},
+			"both":      {both.card, cards.Watching, both.text},
 			"triggered": {a.triggeredCard(down, 59100, now), cards.Triggered, a.priceAlertTriggeredText(down, 59100, now)},
 		} {
 			if tc.card == nil || tc.card.Card.Kind != tc.kind {
@@ -78,8 +80,11 @@ func TestScreensCarryCardsAndKeepFullText(t *testing.T) {
 	}
 
 	start := a.startScreen(1, "ua", now)
-	if !strings.HasPrefix(start.card.Caption, "*Написати, коли BTC зрушить на 5%?*") || !strings.Contains(start.text, "$62") {
-		t.Errorf("caption %q, text %q", start.card.Caption, start.text)
+	if want := "*Написати, коли BTC зрушить на 5%?*\nАбо напиши свою ціну: `btc 69000`"; start.card.Caption != want {
+		t.Errorf("start caption:\n%s\nwant:\n%s", start.card.Caption, want)
+	}
+	if stale := a.startScreen(1, "ua", now.Add(2*time.Minute)); !strings.Contains(stale.card.Caption, "застаріла") {
+		t.Errorf("stale prices are not marked under the card:\n%s", stale.card.Caption)
 	}
 	if card := start.card.Card; card.Up != 65388 || card.Down != 59161 || len(card.Quotes) != 4 || card.Change == nil {
 		t.Errorf("start card: %+v", card)
