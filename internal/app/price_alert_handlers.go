@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"fmt"
 	"log/slog"
-	"math"
 	"strings"
 	"time"
 
@@ -41,9 +40,15 @@ func (a *App) priceAlertCommandScreen(ctx context.Context, db databaseExecutor, 
 		return invalidAlertScreen(lang), nil
 	}
 	if len(args) == 2 {
-		return a.createPercentAlertScreen(ctx, db, updateID, chatID, lang, symbol, args[1])
+		if percent, err := parseAlertPercent(args[1]); err == nil {
+			return a.createPercentAlertScreen(ctx, db, updateID, chatID, lang, symbol, percent)
+		}
+		if _, ok := apptelegram.ParseAlertRequest(args[0] + " " + args[1]); !ok {
+			return invalidAlertScreen(lang), nil
+		}
+		return a.textRequestScreen(ctx, db, updateID, chatID, lang, args[0]+" "+args[1])
 	}
-	return a.alertLevelsScreen(lang, symbol, "", time.Now().UTC()), nil
+	return a.alertLevelsScreen(chatID, lang, symbol, "", time.Now().UTC()), nil
 }
 
 func (a *App) handlePriceAlertCallback(ctx context.Context, db databaseExecutor, update tgbotapi.Update, lang string) error {
@@ -106,7 +111,7 @@ func (a *App) priceAlertCallbackScreen(ctx context.Context, db databaseExecutor,
 	now := time.Now().UTC()
 	switch {
 	case data == apptelegram.AlertHomeCallback:
-		return a.startScreen(lang, now), nil
+		return a.startScreen(chatID, lang, now), nil
 	case data == apptelegram.AlertListCallback:
 		return a.myAlertsScreen(ctx, db, chatID, lang, 0, "")
 	case strings.HasPrefix(data, apptelegram.AlertDeletePrefix):
@@ -118,14 +123,15 @@ func (a *App) priceAlertCallbackScreen(ctx context.Context, db databaseExecutor,
 	case strings.HasPrefix(data, apptelegram.AlertRestorePrefix):
 		return a.restorePriceAlertScreen(ctx, db, chatID, lang, strings.TrimPrefix(data, apptelegram.AlertRestorePrefix))
 	case data == apptelegram.AlertMenuCallback:
-		return a.alertLevelsScreen(lang, startCoin+"USDT", "", now), nil
+		return a.alertLevelsScreen(chatID, lang, startCoin+"USDT", "", now), nil
 	case strings.HasPrefix(data, apptelegram.AlertCoinPrefix):
 		if symbol, ok := alertSymbol(strings.TrimPrefix(data, apptelegram.AlertCoinPrefix)); ok {
-			return a.alertLevelsScreen(lang, symbol, "", now), nil
+			return a.alertLevelsScreen(chatID, lang, symbol, "", now), nil
 		}
 	case strings.HasPrefix(data, apptelegram.AlertAddPercentPrefix):
-		coin, percent, _ := strings.Cut(strings.TrimPrefix(data, apptelegram.AlertAddPercentPrefix), "_")
-		if symbol, ok := alertSymbol(coin); ok {
+		coin, rawPercent, _ := strings.Cut(strings.TrimPrefix(data, apptelegram.AlertAddPercentPrefix), "_")
+		percent, err := parseAlertPercent(rawPercent)
+		if symbol, ok := alertSymbol(coin); ok && err == nil {
 			return a.createPercentAlertScreen(ctx, db, updateID, chatID, lang, symbol, percent)
 		}
 	case strings.HasPrefix(data, apptelegram.AlertSetPrefix):
@@ -157,11 +163,7 @@ func alertProblemScreen(lang, symbol, problem string) screen {
 	return reply
 }
 
-func (a *App) createPercentAlertScreen(ctx context.Context, db databaseExecutor, updateID, chatID int64, lang, symbol, rawPercent string) (screen, error) {
-	percent, err := parseAlertPercent(rawPercent)
-	if err != nil {
-		return invalidAlertScreen(lang), nil
-	}
+func (a *App) createPercentAlertScreen(ctx context.Context, db databaseExecutor, updateID, chatID int64, lang, symbol string, percent float64) (screen, error) {
 	alert, problem, err := a.createPriceAlert(ctx, db, updateID, chatID, lang, symbol, percent)
 	if err != nil {
 		return screen{}, err
@@ -169,16 +171,7 @@ func (a *App) createPercentAlertScreen(ctx context.Context, db databaseExecutor,
 	if problem != "" {
 		return alertProblemScreen(lang, symbol, problem), nil
 	}
-	// Симетричний рівень пропонуємо лише для помірних відсотків: −300% не існує.
-	pair := 0.0
-	if math.Abs(percent) <= 50 {
-		levels := alertRange(alert.Base, math.Abs(percent))
-		pair = levels.Down
-		if percent < 0 {
-			pair = levels.Up
-		}
-	}
-	return a.alertCreatedScreen(lang, symbol, []priceAlert{alert}, pair), nil
+	return a.alertCreatedScreen(lang, symbol, []priceAlert{alert}, oppositeLevel(alert.Base, alert.Target)), nil
 }
 
 func (a *App) createLevelAlertsScreen(ctx context.Context, db databaseExecutor, updateID, chatID int64, lang, symbol string, levels []alertLevel, pair float64) (screen, error) {
@@ -186,22 +179,25 @@ func (a *App) createLevelAlertsScreen(ctx context.Context, db databaseExecutor, 
 	if err != nil {
 		return screen{}, err
 	}
-	switch problem {
-	case "":
-		return a.alertCreatedScreen(lang, symbol, alerts, pair), nil
-	case "passed":
-		return a.passedLevelScreen(lang, symbol, levels[0].Target), nil
-	default:
-		return alertProblemScreen(lang, symbol, problem), nil
+	if problem != "" {
+		return a.levelProblemScreen(chatID, lang, symbol, problem, levels[0].Target), nil
 	}
+	return a.alertCreatedScreen(lang, symbol, alerts, pair), nil
+}
+
+func (a *App) levelProblemScreen(chatID int64, lang, symbol, problem string, target float64) screen {
+	if problem == "passed" {
+		return a.passedLevelScreen(chatID, lang, symbol, target)
+	}
+	return alertProblemScreen(lang, symbol, problem)
 }
 
 // passedLevelScreen пояснює, що ціна вже за рівнем, і пропонує нові.
-func (a *App) passedLevelScreen(lang, symbol string, target float64) screen {
+func (a *App) passedLevelScreen(chatID int64, lang, symbol string, target float64) screen {
 	entry, _ := a.priceCache.Load(symbol)
 	heading := fmt.Sprintf(apptelegram.AlertText(lang, "passed"), coinLabel(symbol),
 		apptelegram.FormatUSD(lang, entry.Current), apptelegram.FormatUSD(lang, target))
-	return a.alertLevelsScreen(lang, symbol, heading, time.Now().UTC())
+	return a.alertLevelsScreen(chatID, lang, symbol, heading, time.Now().UTC())
 }
 
 func (a *App) undoPriceAlertScreen(ctx context.Context, db databaseExecutor, chatID int64, lang, data string) (screen, error) {
@@ -235,5 +231,5 @@ func (a *App) undoPriceAlertScreen(ctx context.Context, db databaseExecutor, cha
 		return screen{text: apptelegram.AlertText(lang, key), keyboard: apptelegram.AlertListKeyboard(lang)}, nil
 	}
 	// Одразу показуємо рівні: картка «Стежу за…» після скасування вводила б в оману.
-	return a.alertLevelsScreen(lang, coin+"USDT", "*"+apptelegram.AlertText(lang, key)+"*", time.Now().UTC()), nil
+	return a.alertLevelsScreen(chatID, lang, coin+"USDT", "*"+apptelegram.AlertText(lang, key)+"*", time.Now().UTC()), nil
 }

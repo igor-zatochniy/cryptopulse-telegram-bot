@@ -137,7 +137,7 @@ func ScheduleKeyboard(lang string, current int) *tgbotapi.InlineKeyboardMarkup {
 	rows := digestTimeRows(digestMinutes, 4, current, FormatDigestMinute)
 	keyboard := tgbotapi.NewInlineKeyboardMarkup(append(rows,
 		tgbotapi.NewInlineKeyboardRow(digestButton(lang, "btn_hours", DigestHoursCallback), digestButton(lang, "btn_often", DigestOftenCallback)),
-		tgbotapi.NewInlineKeyboardRow(digestButton(lang, "btn_off", DigestOffCallback)))...)
+		tgbotapi.NewInlineKeyboardRow(digestButton(lang, "btn_off", DigestOffCallback), settingsButton(lang)))...)
 	return &keyboard
 }
 
@@ -203,6 +203,6 @@ func DigestOffKeyboard(lang string, alertsEnabled bool) *tgbotapi.InlineKeyboard
 	if alertsEnabled {
 		row = append(row, digestButton(lang, "btn_mine", AlertListCallback))
 	}
-	keyboard := tgbotapi.NewInlineKeyboardMarkup(row)
+	keyboard := tgbotapi.NewInlineKeyboardMarkup(row, tgbotapi.NewInlineKeyboardRow(settingsButton(lang)))
 	return &keyboard
 }

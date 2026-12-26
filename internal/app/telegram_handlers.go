@@ -51,10 +51,7 @@ func (a *App) processTelegramUpdateWithDB(
 				return
 			}
 
-			if _, err := db.ExecContext(ctx, `INSERT INTO subscribers (chat_id, interval_minutes, last_sent, language_code, is_subscribed, digest_minute)
-                     VALUES ($1, $3, NOW(), $2, FALSE, $4)
-                     ON CONFLICT (chat_id) DO UPDATE SET language_code = EXCLUDED.language_code`,
-				chatID, newLang, digestIntervalMinutes, apptelegram.DefaultDigestMinute); err != nil {
+			if err := a.saveChatSetting(ctx, db, chatID, newLang, "language_code", newLang); err != nil {
 				appmetrics.DBOperationsTotal.WithLabelValues("set_language", "error").Inc()
 				slog.Error(
 					"failed to save language settings",
@@ -80,6 +77,9 @@ func (a *App) processTelegramUpdateWithDB(
 		}
 		if strings.HasPrefix(data, apptelegram.DigestPrefix) {
 			return a.handleDigestCallback(ctx, db, update.CallbackQuery, lang)
+		}
+		if strings.HasPrefix(data, apptelegram.SettingsPrefix) {
+			return a.handleSettingsCallback(ctx, db, update.CallbackQuery, lang)
 		}
 
 		if strings.HasPrefix(data, "int_") {
@@ -162,12 +162,29 @@ func (a *App) processTelegramUpdateWithDB(
 	}
 	lang := a.getLangWithDB(ctx, db, chatID)
 
+	if isPrivateText(update.Message) {
+		reply, err := a.textRequestScreen(ctx, db, int64(update.UpdateID), chatID, lang, update.Message.Text)
+		if err != nil {
+			return err
+		}
+		a.sendScreen(ctx, chatID, reply)
+		return nil
+	}
+
 	cmd := update.Message.Command()
 	switch cmd {
+	case "settings":
+		reply, err := a.settingsScreen(ctx, db, chatID, lang)
+		if err != nil {
+			return err
+		}
+		a.sendScreen(ctx, chatID, reply)
+	case "help":
+		a.sendScreen(ctx, chatID, a.helpScreen(chatID, lang))
 	case "alerts", "allerts":
 		return a.handlePriceAlertCommand(ctx, db, update, lang)
 	case "start":
-		a.sendScreen(ctx, chatID, a.startScreen(lang, time.Now().UTC()))
+		a.sendScreen(ctx, chatID, a.startScreen(chatID, lang, time.Now().UTC()))
 	case "language":
 		a.sendSafeMessage(ctx, chatID, apptelegram.Text(lang, "lang_sel"), apptelegram.LanguageKeyboard())
 	case "subscribe":

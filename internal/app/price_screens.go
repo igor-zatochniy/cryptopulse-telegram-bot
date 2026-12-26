@@ -41,7 +41,7 @@ func coinLabel(symbol string) string {
 }
 
 // startScreen — перше повідомлення бота: ціна зараз і алерт одним натисканням.
-func (a *App) startScreen(lang string, now time.Time) screen {
+func (a *App) startScreen(chatID int64, lang string, now time.Time) screen {
 	entry, ok := a.priceCache.Load(startCoin + "USDT")
 	if !ok {
 		keyboard := apptelegram.RefreshKeyboard(lang)
@@ -92,6 +92,9 @@ func (a *App) startScreen(lang string, now time.Time) screen {
 		"*" + fmt.Sprintf(apptelegram.Text(lang, "start_ask"), startCoin, "5%") + "*",
 		apptelegram.Text(lang, "start_poll"),
 	}
+	if chatID > 0 {
+		offer = append(offer, fmt.Sprintf(apptelegram.Text(lang, "start_own"), apptelegram.ExampleLevel(entry.Current)))
+	}
 	lines = append(append(append(lines, ""), offer...), more...)
 	levels := alertRange(entry.Current, startAlertPercent)
 	// Ціни вже намальовані на картці, тому підпис починається з пропозиції.
@@ -116,7 +119,7 @@ func (a *App) priceTimeLines(lang string, updatedAt, now time.Time) []string {
 }
 
 // alertLevelsScreen — вибір монети й рівня. heading замінює заголовок, коли треба пояснити, чому вибір показано знову.
-func (a *App) alertLevelsScreen(lang, symbol, heading string, now time.Time) screen {
+func (a *App) alertLevelsScreen(chatID int64, lang, symbol, heading string, now time.Time) screen {
 	coin := coinLabel(symbol)
 	entry, ok := a.priceCache.Load(symbol)
 	if !ok {
@@ -130,7 +133,12 @@ func (a *App) alertLevelsScreen(lang, symbol, heading string, now time.Time) scr
 		current += " · " + apptelegram.FormatUAH(lang, entry.Current*rate)
 	}
 	lines := append([]string{heading, "", current}, a.priceTimeLines(lang, entry.UpdatedAt, now)...)
-	lines = append(lines, "", fmt.Sprintf(apptelegram.AlertText(lang, "menu_custom"), coin))
+	hint := fmt.Sprintf(apptelegram.AlertText(lang, "menu_custom"), coin)
+	if chatID > 0 { // У групах бот бачить лише команди.
+		name := strings.ToLower(coin)
+		hint = fmt.Sprintf(apptelegram.AlertText(lang, "menu_text"), name, apptelegram.ExampleLevel(entry.Current), name)
+	}
+	lines = append(lines, "", hint)
 
 	ranges := make([]apptelegram.AlertRange, len(alertLevelPercents))
 	for i, percent := range alertLevelPercents {

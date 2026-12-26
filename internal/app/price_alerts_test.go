@@ -68,9 +68,9 @@ func TestPriceAlertEvaluatorRejectsInvalidQuoteBeforeDatabase(t *testing.T) {
 
 func TestAlertCommandMenuPreservesExistingCommands(t *testing.T) {
 	commands := []tgbotapi.BotCommand{{Command: "custom", Description: "Existing command"}}
-	updated := withPriceAlertCommand(commands, "Price alerts")
-	updated = withPriceAlertCommand(updated, "Updated description")
-	if len(commands) != 1 || len(updated) != 2 || updated[0] != commands[0] || updated[1].Command != "alerts" || updated[1].Description != "Updated description" {
+	updated := withMenuCommands(commands, menuCommands("Price alerts", "Settings", "Help"))
+	updated = withMenuCommands(updated, menuCommands("Updated description", "Settings", "Help"))
+	if len(commands) != 1 || len(updated) != 4 || updated[0] != commands[0] || updated[1].Command != "alerts" || updated[1].Description != "Updated description" {
 		t.Fatalf("unexpected commands: %+v", updated)
 	}
 }

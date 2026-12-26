@@ -43,7 +43,7 @@ func telegramUpdateNeedsProcessing(update tgbotapi.Update) bool {
 	if update.CallbackQuery != nil {
 		return true
 	}
-	return update.Message != nil && (update.Message.IsCommand() || update.Message.MigrateToChatID != 0)
+	return update.Message != nil && (update.Message.IsCommand() || update.Message.MigrateToChatID != 0 || isPrivateText(update.Message))
 }
 
 func telegramShardIndex(chatID int64, shardCount int) int {

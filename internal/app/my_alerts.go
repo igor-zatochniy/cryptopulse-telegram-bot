@@ -67,12 +67,12 @@ func (a *App) myAlertsScreen(ctx context.Context, db databaseExecutor, chatID in
 	if err != nil {
 		return screen{}, err
 	}
-	return a.renderMyAlerts(lang, alerts, focusID, notice, now), nil
+	return a.renderMyAlerts(chatID, lang, alerts, focusID, notice, now), nil
 }
 
-func (a *App) renderMyAlerts(lang string, alerts []myAlert, focusID int64, notice string, now time.Time) screen {
+func (a *App) renderMyAlerts(chatID int64, lang string, alerts []myAlert, focusID int64, notice string, now time.Time) screen {
 	if len(alerts) == 0 {
-		return a.noAlertsScreen(lang, notice, now)
+		return a.noAlertsScreen(chatID, lang, notice, now)
 	}
 
 	heading := myAlertsHeading(lang, alerts, focusID, notice)
@@ -148,12 +148,12 @@ func myAlertsHeading(lang string, alerts []myAlert, focusID int64, notice string
 }
 
 // noAlertsScreen замість порожнього списку одразу пропонує поставити алерт.
-func (a *App) noAlertsScreen(lang, notice string, now time.Time) screen {
+func (a *App) noAlertsScreen(chatID int64, lang, notice string, now time.Time) screen {
 	if notice == "" || !a.priceAlertsEnabled {
 		notice = "empty"
 	}
 	heading := "*" + apptelegram.AlertText(lang, notice) + "*\n\n"
-	reply := a.startScreen(lang, now)
+	reply := a.startScreen(chatID, lang, now)
 	reply.text = heading + reply.text
 	if reply.card != nil {
 		reply.card.Caption = heading + reply.card.Caption
@@ -207,7 +207,7 @@ func (a *App) removePriceAlertScreen(ctx context.Context, db databaseExecutor, c
 			notice = "mine_removed"
 		}
 	}
-	return a.renderMyAlerts(lang, alerts, id, notice, now), nil
+	return a.renderMyAlerts(chatID, lang, alerts, id, notice, now), nil
 }
 
 func (a *App) restorePriceAlertScreen(ctx context.Context, db databaseExecutor, chatID int64, lang, rawID string) (screen, error) {
@@ -223,7 +223,7 @@ func (a *App) restorePriceAlertScreen(ctx context.Context, db databaseExecutor, 
 	case "":
 		return a.myAlertsScreen(ctx, db, chatID, lang, id, "mine_restored")
 	case "passed":
-		return a.passedLevelScreen(lang, alert.Symbol, alert.Target), nil
+		return a.passedLevelScreen(chatID, lang, alert.Symbol, alert.Target), nil
 	default:
 		// Прибраний алерт лишається на екрані, щоб повернення можна було повторити.
 		return a.myAlertsScreen(ctx, db, chatID, lang, id, problem)

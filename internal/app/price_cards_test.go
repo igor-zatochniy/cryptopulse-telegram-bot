@@ -50,8 +50,8 @@ func TestScreensCarryCardsAndKeepFullText(t *testing.T) {
 			kind cards.Kind
 			text string
 		}{
-			"start":     {a.startScreen(lang, now).card, cards.Start, a.startScreen(lang, now).text},
-			"levels":    {a.alertLevelsScreen(lang, "SOLUSDT", "", now).card, cards.Levels, a.alertLevelsScreen(lang, "SOLUSDT", "", now).text},
+			"start":     {a.startScreen(1, lang, now).card, cards.Start, a.startScreen(1, lang, now).text},
+			"levels":    {a.alertLevelsScreen(1, lang, "SOLUSDT", "", now).card, cards.Levels, a.alertLevelsScreen(1, lang, "SOLUSDT", "", now).text},
 			"one":       {a.alertCreatedScreen(lang, "BTCUSDT", []priceAlert{up}, 59161).card, cards.Watching, a.alertCreatedScreen(lang, "BTCUSDT", []priceAlert{up}, 59161).text},
 			"both":      {a.alertCreatedScreen(lang, "BTCUSDT", []priceAlert{up, down}, 0).card, cards.Watching, a.alertCreatedScreen(lang, "BTCUSDT", []priceAlert{up, down}, 0).text},
 			"triggered": {a.triggeredCard(down, 59100, now), cards.Triggered, a.priceAlertTriggeredText(down, 59100, now)},
@@ -77,7 +77,7 @@ func TestScreensCarryCardsAndKeepFullText(t *testing.T) {
 		}
 	}
 
-	start := a.startScreen("ua", now)
+	start := a.startScreen(1, "ua", now)
 	if !strings.HasPrefix(start.card.Caption, "*Написати, коли BTC зрушить на 5%?*") || !strings.Contains(start.text, "$62") {
 		t.Errorf("caption %q, text %q", start.card.Caption, start.text)
 	}
@@ -91,12 +91,12 @@ func TestCardsAreSkippedWithoutHistoryOrWhenDisabled(t *testing.T) {
 	disabled := newCardTestApp(now)
 	disabled.priceCardsEnabled = false
 	for name, a := range map[string]*App{"no history": newScreenTestApp(now), "disabled": disabled} {
-		if a.startScreen("ua", now).card != nil || a.alertLevelsScreen("ua", "BTCUSDT", "", now).card != nil {
+		if a.startScreen(1, "ua", now).card != nil || a.alertLevelsScreen(1, "ua", "BTCUSDT", "", now).card != nil {
 			t.Errorf("%s: card is still attached", name)
 		}
 	}
 	outdated := newCardTestApp(now)
-	if card := outdated.startScreen("ua", now.Add(historyFreshnessLimit+time.Minute)).card; card != nil {
+	if card := outdated.startScreen(1, "ua", now.Add(historyFreshnessLimit+time.Minute)).card; card != nil {
 		t.Errorf("outdated history still draws a card: %+v", card)
 	}
 }
@@ -135,7 +135,7 @@ func TestHistoryRequiresValidCandles(t *testing.T) {
 func TestCardImagesAreReused(t *testing.T) {
 	now := time.Now().UTC()
 	a := newCardTestApp(now)
-	first := a.startScreen("ua", now).card.Card
+	first := a.startScreen(1, "ua", now).card.Card
 	original, err := a.cardImages.render(first)
 	if err != nil {
 		t.Fatal(err)
@@ -174,7 +174,7 @@ func TestPhotoErrorsKeepTheirMeaning(t *testing.T) {
 	now := time.Now().UTC()
 	a := newCardTestApp(now)
 	a.bot = bot
-	start := a.startScreen("ua", now)
+	start := a.startScreen(1, "ua", now)
 
 	for _, tc := range []struct {
 		status      int

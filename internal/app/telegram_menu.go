@@ -3,22 +3,27 @@ package app
 import (
 	"context"
 	"log/slog"
+	"slices"
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 )
 
 // Оновлюємо лише default scope; власні команди й спеціальні chat scopes не видаляємо.
-func (a *App) syncPriceAlertMenu(ctx context.Context) {
+func (a *App) syncCommandMenu(ctx context.Context) {
 	if !a.priceAlertsEnabled {
 		return
 	}
 	scope := tgbotapi.NewBotCommandScopeDefault()
 	var defaults []tgbotapi.BotCommand
-	for _, locale := range []struct{ code, description string }{
-		{"", "Мої алерти"},
-		{"uk", "Мої алерти"},
-		{"en", "My alerts"},
-		{"ru", "Мои алерты"},
+	ukrainian := menuCommands("Мої алерти", "Налаштування", "Що можна написати")
+	for _, locale := range []struct {
+		code    string
+		managed []tgbotapi.BotCommand
+	}{
+		{"", ukrainian},
+		{"uk", ukrainian},
+		{"en", menuCommands("My alerts", "Settings", "What you can send")},
+		{"ru", menuCommands("Мои алерты", "Настройки", "Что можно написать")},
 	} {
 		if ctx.Err() != nil {
 			return
@@ -38,9 +43,9 @@ func (a *App) syncPriceAlertMenu(ctx context.Context) {
 				{Command: "interval", Description: "Update interval"}, {Command: "language", Description: "Language"},
 			}
 		}
-		commands = withPriceAlertCommand(commands, locale.description)
+		commands = withMenuCommands(commands, locale.managed)
 		if len(commands) > 100 {
-			slog.Warn("Telegram command menu is full; add alerts manually", "language", locale.code)
+			slog.Warn("Telegram command menu is full; add new commands manually", "language", locale.code)
 			continue
 		}
 		if ctx.Err() != nil {
@@ -56,13 +61,22 @@ func (a *App) syncPriceAlertMenu(ctx context.Context) {
 	}
 }
 
-func withPriceAlertCommand(commands []tgbotapi.BotCommand, description string) []tgbotapi.BotCommand {
-	result := append([]tgbotapi.BotCommand(nil), commands...)
-	for i := range result {
-		if result[i].Command == "alerts" {
-			result[i].Description = description
-			return result
-		}
+func menuCommands(alerts, settings, help string) []tgbotapi.BotCommand {
+	return []tgbotapi.BotCommand{
+		{Command: "alerts", Description: alerts}, {Command: "settings", Description: settings}, {Command: "help", Description: help},
 	}
-	return append(result, tgbotapi.BotCommand{Command: "alerts", Description: description})
+}
+
+// withMenuCommands оновлює описи керованих команд і додає відсутні; решту меню не змінює.
+func withMenuCommands(commands, managed []tgbotapi.BotCommand) []tgbotapi.BotCommand {
+	result := append([]tgbotapi.BotCommand(nil), commands...)
+	for _, command := range managed {
+		index := slices.IndexFunc(result, func(existing tgbotapi.BotCommand) bool { return existing.Command == command.Command })
+		if index < 0 {
+			result = append(result, command)
+			continue
+		}
+		result[index].Description = command.Description
+	}
+	return result
 }
