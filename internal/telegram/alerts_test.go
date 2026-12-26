@@ -49,7 +49,7 @@ func TestAlertKeyboardsFitTelegramLimits(t *testing.T) {
 				"retry":          AlertRetryKeyboard(lang, coin),
 				"home":           AlertHomeKeyboard(lang),
 				"list":           AlertListKeyboard(lang),
-				"mine":           MyAlertsKeyboard(lang, []MyAlert{{ID: ids[0], Name: coin + " $999 999 999"}, {ID: ids[1], Name: coin, Removed: true}}, true),
+				"mine":           MyAlertsKeyboard(lang, []MyAlert{{ID: ids[0], Name: coin + " $999 999 999"}, {ID: ids[1], Name: coin, Removed: true}}, true, false),
 			} {
 				for _, row := range keyboard.InlineKeyboard {
 					for _, button := range row {
@@ -119,17 +119,17 @@ func TestMyAlertsKeyboardRemovesAndRestoresInPlace(t *testing.T) {
 		return strings.Join(rows, "\n")
 	}
 	short := []MyAlert{{ID: 1, Name: "BTC"}, {ID: 2, Name: "SOL", Removed: true}, {ID: 3, Name: "ETH"}, {ID: 4, Name: "BNB"}}
-	if got, want := data(MyAlertsKeyboard("ua", short, true)), "Новий алерт=alerts_coin_BTC\n"+
+	if got, want := data(MyAlertsKeyboard("ua", short, true, false)), "Новий алерт=alerts_coin_BTC\n"+
 		"✕ BTC=alerts_del_1, Повернути=alerts_back_2, ✕ ETH=alerts_del_3\n✕ BNB=alerts_del_4\n"+
 		"Курс зараз=alerts_home, 🔄 Оновити=alerts_list"; got != want {
 		t.Errorf("keyboard:\n%s\nwant:\n%s", got, want)
 	}
 	priced := []MyAlert{{ID: 1, Name: "BTC $51 926"}, {ID: 2, Name: "BTC $46 981"}, {ID: 3, Name: "ETH"}}
-	if got := MyAlertsKeyboard("ua", priced, true).InlineKeyboard; len(got) != 4 || len(got[1]) != 2 || len(got[2]) != 1 {
+	if got := MyAlertsKeyboard("ua", priced, true, false).InlineKeyboard; len(got) != 4 || len(got[1]) != 2 || len(got[2]) != 1 {
 		t.Errorf("priced buttons: %+v", got)
 	}
 	// Коли алерти вимкнено, поставити чи повернути їх не можна, а прибрати можна.
-	if got := data(MyAlertsKeyboard("ua", short[:2], false)); strings.Contains(got, "alerts_coin") || strings.Contains(got, "alerts_back") ||
+	if got := data(MyAlertsKeyboard("ua", short[:2], false, false)); strings.Contains(got, "alerts_coin") || strings.Contains(got, "alerts_back") ||
 		!strings.Contains(got, "alerts_del_1") {
 		t.Errorf("disabled keyboard:\n%s", got)
 	}

@@ -24,6 +24,8 @@ type Config struct {
 	TelegramUpdateWorkers int
 	PriceAlertsEnabled    bool
 	PriceCardsEnabled     bool
+	// OwnerChatID — особистий чат, якому доступний звіт /stats; 0 вимикає звіт.
+	OwnerChatID int64
 }
 
 // Load читає локальний .env, якщо він існує, та перевіряє обов'язкові змінні.
@@ -52,6 +54,10 @@ func Load() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	ownerChatID, err := optionalChatID("OWNER_CHAT_ID")
+	if err != nil {
+		return Config{}, err
+	}
 	cfg := Config{
 		DatabaseURL:           os.Getenv("DATABASE_URL"),
 		TelegramToken:         os.Getenv("TELEGRAM_APITOKEN"),
@@ -62,6 +68,7 @@ func Load() (Config, error) {
 		TelegramUpdateWorkers: updateWorkers,
 		PriceAlertsEnabled:    alertsEnabled,
 		PriceCardsEnabled:     cardsEnabled,
+		OwnerChatID:           ownerChatID,
 	}
 
 	required := []struct {
@@ -103,6 +110,18 @@ func optionalBool(name string, defaultValue bool) (bool, error) {
 	value, err := strconv.ParseBool(raw)
 	if err != nil {
 		return false, fmt.Errorf("%s must be a boolean", name)
+	}
+	return value, nil
+}
+
+func optionalChatID(name string) (int64, error) {
+	raw := os.Getenv(name)
+	if raw == "" {
+		return 0, nil
+	}
+	value, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || value < 1 {
+		return 0, fmt.Errorf("%s must be the ID of a private chat", name)
 	}
 	return value, nil
 }

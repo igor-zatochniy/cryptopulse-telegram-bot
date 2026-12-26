@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -66,11 +67,18 @@ func TestPriceAlertEvaluatorRejectsInvalidQuoteBeforeDatabase(t *testing.T) {
 	}
 }
 
-func TestAlertCommandMenuPreservesExistingCommands(t *testing.T) {
-	commands := []tgbotapi.BotCommand{{Command: "custom", Description: "Existing command"}}
-	updated := withMenuCommands(commands, menuCommands("Price alerts", "Settings", "Help"))
-	updated = withMenuCommands(updated, menuCommands("Updated description", "Settings", "Help"))
-	if len(commands) != 1 || len(updated) != 4 || updated[0] != commands[0] || updated[1].Command != "alerts" || updated[1].Description != "Updated description" {
-		t.Fatalf("unexpected commands: %+v", updated)
+func TestCommandMenuIsTranslatedAndKeepsForeignCommands(t *testing.T) {
+	existing := []tgbotapi.BotCommand{{Command: "custom", Description: "Existing command"}, {Command: "start", Description: "Вітання та функції"}}
+	for _, lang := range []string{"ua", "en", "ru"} {
+		managed := menuCommands(lang)
+		updated := withMenuCommands(withMenuCommands(existing, managed), managed)
+		if len(updated) != len(managed)+1 || updated[len(managed)] != existing[0] {
+			t.Fatalf("%s menu: %+v", lang, updated)
+		}
+		for i, command := range managed {
+			if updated[i] != command || command.Description == "" || (lang == "en" && strings.ContainsAny(command.Description, "абвгдеиіоуяё")) {
+				t.Errorf("%s /%s: %+v", lang, command.Command, updated[i])
+			}
+		}
 	}
 }

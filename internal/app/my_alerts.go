@@ -13,6 +13,12 @@ import (
 	apptelegram "github.com/igor-zatochniy/cryptopulse-telegram-bot/internal/telegram"
 )
 
+const (
+	// maxPicturedAlerts — довший список Telegram зменшив би до нечитабельного; решта є на кнопках.
+	maxPicturedAlerts = 12
+	fewPlacesLeft     = 3
+)
+
 // myAlert — алерт разом із поточною ціною монети.
 type myAlert struct {
 	priceAlert
@@ -67,12 +73,16 @@ func (a *App) myAlertsScreen(ctx context.Context, db databaseExecutor, chatID in
 	if err != nil {
 		return screen{}, err
 	}
-	return a.renderMyAlerts(chatID, lang, alerts, focusID, notice, now), nil
+	return a.renderMyAlerts(ctx, db, chatID, lang, alerts, focusID, notice, now)
 }
 
-func (a *App) renderMyAlerts(chatID int64, lang string, alerts []myAlert, focusID int64, notice string, now time.Time) screen {
+func (a *App) renderMyAlerts(ctx context.Context, db databaseExecutor, chatID int64, lang string, alerts []myAlert, focusID int64, notice string, now time.Time) (screen, error) {
 	if len(alerts) == 0 {
-		return a.noAlertsScreen(chatID, lang, notice, now)
+		return a.noAlertsScreen(chatID, lang, notice, now), nil
+	}
+	stats, err := loadInviteStats(ctx, db, chatID)
+	if err != nil {
+		return screen{}, err
 	}
 
 	heading := myAlertsHeading(lang, alerts, focusID, notice)
@@ -87,22 +97,34 @@ func (a *App) renderMyAlerts(chatID int64, lang string, alerts []myAlert, focusI
 		if i == 0 || alert.price.UpdatedAt.Before(oldest) {
 			oldest = alert.price.UpdatedAt
 		}
-		lines[i] = coinLabel(alert.Symbol) + " " + apptelegram.AlertLevelName(lang, alert.Percent > 0, alert.Target)
-		if status := alert.statusText(lang); status != "" {
-			lines[i] += " · " + status
-		}
+		lines[i] = alert.line(lang)
 		buttons[i] = apptelegram.MyAlert{ID: alert.ID, Name: alert.name, Removed: alert.removed()}
 	}
 	title := "*" + heading + "*\n" + fmt.Sprintf(apptelegram.AlertText(lang, "mine_count"),
-		strconv.Itoa(active), strconv.Itoa(maxActivePriceAlerts))
+		strconv.Itoa(active), strconv.Itoa(stats.places()))
 	text := append([]string{title, ""}, lines...)
 	text = append(append(text, ""), a.priceTimeLines(lang, oldest, now)...)
+	caption := title
+	if len(alerts) > maxPicturedAlerts {
+		caption += "\n" + fmt.Sprintf(apptelegram.AlertText(lang, "mine_pictured"), maxPicturedAlerts)
+	}
+	// Запрошення доречне, коли місця закінчуються; решту часу воно є в налаштуваннях.
+	canInvite := a.priceAlertsEnabled && chatID > 0 && stats.places() < maxPlaces && stats.places()-active <= fewPlacesLeft
 	return screen{
 		text:       strings.Join(text, "\n"),
-		keyboard:   apptelegram.MyAlertsKeyboard(lang, buttons, a.priceAlertsEnabled),
-		card:       a.myAlertsCard(lang, alerts, title, now),
+		keyboard:   apptelegram.MyAlertsKeyboard(lang, buttons, a.priceAlertsEnabled, canInvite),
+		card:       a.myAlertsCard(lang, alerts[:min(len(alerts), maxPicturedAlerts)], caption, now),
 		ownMessage: true,
+	}, nil
+}
+
+// line — алерт одним рядком: SOL ▲ $188.23 · ще 213.6%.
+func (m myAlert) line(lang string) string {
+	line := coinLabel(m.Symbol) + " " + apptelegram.AlertLevelName(lang, m.Percent > 0, m.Target)
+	if status := m.statusText(lang); status != "" {
+		line += " · " + status
 	}
+	return line
 }
 
 func (m myAlert) statusText(lang string) string {
@@ -207,7 +229,7 @@ func (a *App) removePriceAlertScreen(ctx context.Context, db databaseExecutor, c
 			notice = "mine_removed"
 		}
 	}
-	return a.renderMyAlerts(chatID, lang, alerts, id, notice, now), nil
+	return a.renderMyAlerts(ctx, db, chatID, lang, alerts, id, notice, now)
 }
 
 func (a *App) restorePriceAlertScreen(ctx context.Context, db databaseExecutor, chatID int64, lang, rawID string) (screen, error) {

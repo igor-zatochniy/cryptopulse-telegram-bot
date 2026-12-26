@@ -28,6 +28,8 @@ const (
 	Mine Kind = "mine"
 	// Digest — ціни всіх монет і зміна за добу раз на день.
 	Digest Kind = "digest"
+	// Invite — скільки місць для алертів отримають людина та її друг.
+	Invite Kind = "invite"
 )
 
 // Quote — стовпчик з ціною іншої монети під графіком.
@@ -54,6 +56,14 @@ type Alert struct {
 	State  string  `json:"state,omitempty"`
 }
 
+// Slots — місця для алертів: скільки вже є і скільки додасться.
+type Slots struct {
+	Have  int `json:"have"`
+	Added int `json:"added,omitempty"`
+}
+
+func (s Slots) total() int { return s.Have + s.Added }
+
 // Card містить усе потрібне для малювання, тому картку можна зберегти в черзі й намалювати під час відправлення.
 type Card struct {
 	Kind    Kind      `json:"kind"`
@@ -74,6 +84,8 @@ type Card struct {
 	Ranges  []telegram.AlertRange `json:"ranges,omitempty"`
 	Quotes  []Quote               `json:"quotes,omitempty"`
 	Alerts  []Alert               `json:"alerts,omitempty"`
+	// Slots на картці Invite: спершу власні місця, потім місця друга.
+	Slots []Slots `json:"slots,omitempty"`
 	// Bot і Time — підпис унизу картки; на Digest Time стоїть у заголовку, а внизу — Date.
 	Bot  string `json:"bot,omitempty"`
 	Time string `json:"time,omitempty"`
@@ -99,9 +111,9 @@ const (
 )
 
 var labels = map[string]map[string]string{
-	"ua": {"now": "%s зараз", "day": "%s за добу", "watching": "Стежу за %s", "level": "твій рівень %s", "per": "%s за 1 %s", "month": "30 днів", "current": "зараз", "nbu": "курс НБУ", "at": "зараз %s", "left": "ще %s", "removed": "прибрано", "fired": "спрацював", "daily": "зміна за добу"},
-	"en": {"now": "%s now", "day": "%s in 24 h", "watching": "Watching %s", "level": "your level %s", "per": "%s per 1 %s", "month": "30 days", "current": "now", "nbu": "NBU rate", "at": "now %s", "left": "%s left", "removed": "removed", "fired": "fired", "daily": "24 h change"},
-	"ru": {"now": "%s сейчас", "day": "%s за сутки", "watching": "Слежу за %s", "level": "твой уровень %s", "per": "%s за 1 %s", "month": "30 дней", "current": "сейчас", "nbu": "курс НБУ", "at": "сейчас %s", "left": "ещё %s", "removed": "убран", "fired": "сработал", "daily": "изменение за сутки"},
+	"ua": {"now": "%s зараз", "day": "%s за добу", "watching": "Стежу за %s", "level": "твій рівень %s", "per": "%s за 1 %s", "month": "30 днів", "current": "зараз", "nbu": "курс НБУ", "at": "зараз %s", "left": "ще %s", "removed": "прибрано", "fired": "спрацював", "daily": "зміна за добу", "you": "Тобі", "friend": "Другові", "places": "%d місць"},
+	"en": {"now": "%s now", "day": "%s in 24 h", "watching": "Watching %s", "level": "your level %s", "per": "%s per 1 %s", "month": "30 days", "current": "now", "nbu": "NBU rate", "at": "now %s", "left": "%s left", "removed": "removed", "fired": "fired", "daily": "24 h change", "you": "You", "friend": "Your friend", "places": "%d slots"},
+	"ru": {"now": "%s сейчас", "day": "%s за сутки", "watching": "Слежу за %s", "level": "твой уровень %s", "per": "%s за 1 %s", "month": "30 дней", "current": "сейчас", "nbu": "курс НБУ", "at": "сейчас %s", "left": "ещё %s", "removed": "убран", "fired": "сработал", "daily": "изменение за сутки", "you": "Тебе", "friend": "Другу", "places": "%d мест"},
 }
 
 func label(lang, key string) string {
@@ -122,6 +134,9 @@ func (c Card) Validate() error {
 	}
 	if c.Kind == Digest {
 		return validateQuotes(c.Quotes)
+	}
+	if c.Kind == Invite {
+		return validateSlots(c.Slots)
 	}
 	if !validPrice(c.Price) || c.Coin == "" {
 		return errors.New("card needs a coin with a valid price")
@@ -169,6 +184,18 @@ func validateQuotes(quotes []Quote) error {
 	return nil
 }
 
+func validateSlots(slots []Slots) error {
+	if len(slots) != 2 {
+		return errors.New("invite card needs slots of both people")
+	}
+	for _, side := range slots {
+		if side.Have < 0 || side.Added < 0 || side.total() < 1 || side.total() > maxSlots {
+			return errors.New("invite card has an invalid number of slots")
+		}
+	}
+	return nil
+}
+
 func validateAlerts(alerts []Alert) error {
 	if len(alerts) == 0 {
 		return errors.New("alerts card needs alerts")
@@ -209,6 +236,8 @@ func (c Card) Render() (encoded []byte, err error) {
 		p.mine()
 	case Digest:
 		p.digest()
+	case Invite:
+		p.invite()
 	}
 	if p.err != nil {
 		return nil, p.err
@@ -816,6 +845,44 @@ func (p *painter) digestRow(quote Quote, style textStyle, top, height float64) {
 	}
 }
 
+const (
+	slotsInRow = 5
+	maxSlots   = 50
+)
+
+// invite малює місця для алертів двома колонками: наявні темні, подаровані золоті.
+func (p *painter) invite() {
+	const height, middle, firstRow = 236.0, 173.0, 120.0
+	p.begin(height)
+	p.rect(middle-1, 20, middle+1, 216, divider)
+	most := 0
+	for _, side := range p.card.Slots {
+		most = max(most, side.total())
+	}
+	step := 30.0
+	if rows := (most + slotsInRow - 1) / slotsInRow; rows > 3 {
+		step = 64 / float64(rows-1)
+	}
+	radius := min(10, step*0.4)
+	for i, name := range []string{"you", "friend"} {
+		side, left := p.card.Slots[i], sideMargin+174*float64(i)
+		p.text(p.body(15), left, 18, 20, muted, label(p.card.Lang, name))
+		amount, ink := fmt.Sprintf("+%d", side.Added), gold
+		if side.Added == 0 {
+			amount, ink = fmt.Sprintf("%d", side.Have), white
+		}
+		p.text(p.displayTight(44), left, 42, 50, ink, amount)
+		for slot := range side.total() {
+			ink := color.NRGBA{0x39, 0x41, 0x7a, 0xff}
+			if slot >= side.Have {
+				ink = gold
+			}
+			p.dot(left+14+30*float64(slot%slotsInRow), firstRow+step*float64(slot/slotsInRow), radius, ink)
+		}
+		p.text(p.body(13), left, 200, 18, muted, fmt.Sprintf(label(p.card.Lang, "places"), side.total()))
+	}
+}
+
 // Alt описує картку словами: для журналів і перевірок, що малюнок збігається з текстом повідомлення.
 func (c Card) Alt() string {
 	parts := []string{string(c.Kind)}
@@ -827,7 +894,10 @@ func (c Card) Alt() string {
 			parts = append(parts, quote.Coin)
 		}
 	}
-	if c.Kind == Mine || c.Kind == Digest {
+	for _, side := range c.Slots {
+		parts = append(parts, fmt.Sprintf("%d+%d", side.Have, side.Added))
+	}
+	if c.Kind == Mine || c.Kind == Digest || c.Kind == Invite {
 		return strings.Join(parts, " ")
 	}
 	parts = append(parts, c.Coin, telegram.FormatUSD(c.Lang, c.Price))

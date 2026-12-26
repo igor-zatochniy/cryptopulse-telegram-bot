@@ -138,13 +138,23 @@ func (a *App) priceAlertCallbackScreen(ctx context.Context, db databaseExecutor,
 		coin, target, pair, parsed := apptelegram.ParseAlertTargets(data, apptelegram.AlertSetPrefix)
 		if symbol, ok := alertSymbol(coin); ok && parsed {
 			levels := []alertLevel{{Target: target, Rising: target > pair}}
-			return a.createLevelAlertsScreen(ctx, db, updateID, chatID, lang, symbol, levels, pair)
+			return a.createLevelAlertsScreen(ctx, db, updateID, chatID, lang, symbol, levels, pair, 0)
 		}
 	case strings.HasPrefix(data, apptelegram.AlertBothPrefix):
 		coin, up, down, parsed := apptelegram.ParseAlertTargets(data, apptelegram.AlertBothPrefix)
 		if symbol, ok := alertSymbol(coin); ok && parsed && up > down {
 			levels := []alertLevel{{Target: up, Rising: true}, {Target: down}}
-			return a.createLevelAlertsScreen(ctx, db, updateID, chatID, lang, symbol, levels, 0)
+			return a.createLevelAlertsScreen(ctx, db, updateID, chatID, lang, symbol, levels, 0, 0)
+		}
+	case strings.HasPrefix(data, apptelegram.AlertSwapPrefix):
+		id, coin, target, pair, parsed := apptelegram.ParseAlertSwap(data)
+		if symbol, ok := alertSymbol(coin); ok && parsed {
+			compared := pair
+			if entry, found := a.priceCache.Load(symbol); pair == 0 && found {
+				compared = entry.Current
+			}
+			levels := []alertLevel{{Target: target, Rising: target > compared}}
+			return a.createLevelAlertsScreen(ctx, db, updateID, chatID, lang, symbol, levels, pair, id)
 		}
 	}
 	return invalidAlertScreen(lang), nil
@@ -168,28 +178,34 @@ func (a *App) createPercentAlertScreen(ctx context.Context, db databaseExecutor,
 	if err != nil {
 		return screen{}, err
 	}
+	pair := oppositeLevel(alert.Base, alert.Target)
 	if problem != "" {
-		return alertProblemScreen(lang, symbol, problem), nil
+		levels := []alertLevel{{Target: apptelegram.RoundPrice(alert.Target), Rising: percent > 0}}
+		return a.levelProblemScreen(ctx, db, chatID, lang, symbol, problem, levels, pair)
 	}
-	return a.alertCreatedScreen(lang, symbol, []priceAlert{alert}, oppositeLevel(alert.Base, alert.Target)), nil
+	return a.alertCreatedScreen(lang, symbol, []priceAlert{alert}, pair), nil
 }
 
-func (a *App) createLevelAlertsScreen(ctx context.Context, db databaseExecutor, updateID, chatID int64, lang, symbol string, levels []alertLevel, pair float64) (screen, error) {
-	alerts, problem, err := a.createPriceAlertsAtLevels(ctx, db, updateID, chatID, lang, symbol, levels)
+func (a *App) createLevelAlertsScreen(ctx context.Context, db databaseExecutor, updateID, chatID int64, lang, symbol string, levels []alertLevel, pair float64, replacing int64) (screen, error) {
+	alerts, problem, err := a.createPriceAlertsAtLevels(ctx, db, updateID, chatID, lang, symbol, levels, replacing)
 	if err != nil {
 		return screen{}, err
 	}
 	if problem != "" {
-		return a.levelProblemScreen(chatID, lang, symbol, problem, levels[0].Target), nil
+		return a.levelProblemScreen(ctx, db, chatID, lang, symbol, problem, levels, pair)
 	}
 	return a.alertCreatedScreen(lang, symbol, alerts, pair), nil
 }
 
-func (a *App) levelProblemScreen(chatID int64, lang, symbol, problem string, target float64) screen {
-	if problem == "passed" {
-		return a.passedLevelScreen(chatID, lang, symbol, target)
+func (a *App) levelProblemScreen(ctx context.Context, db databaseExecutor, chatID int64, lang, symbol, problem string, levels []alertLevel, pair float64) (screen, error) {
+	switch problem {
+	case "passed":
+		return a.passedLevelScreen(chatID, lang, symbol, levels[0].Target), nil
+	case "limit":
+		return a.limitScreen(ctx, db, chatID, lang, symbol, levels, pair)
+	default:
+		return alertProblemScreen(lang, symbol, problem), nil
 	}
-	return alertProblemScreen(lang, symbol, problem)
 }
 
 // passedLevelScreen пояснює, що ціна вже за рівнем, і пропонує нові.

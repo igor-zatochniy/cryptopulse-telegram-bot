@@ -81,6 +81,12 @@ func (a *App) processTelegramUpdateWithDB(
 		if strings.HasPrefix(data, apptelegram.SettingsPrefix) {
 			return a.handleSettingsCallback(ctx, db, update.CallbackQuery, lang)
 		}
+		if strings.HasPrefix(data, apptelegram.InvitePrefix) {
+			return a.handleInviteCallback(ctx, db, update.CallbackQuery, lang)
+		}
+		if strings.HasPrefix(data, apptelegram.StatsPrefix) {
+			return a.handleStatsCallback(ctx, db, update.CallbackQuery, lang)
+		}
 
 		if strings.HasPrefix(data, "int_") {
 			minutes, err := strconv.Atoi(data[4:])
@@ -184,7 +190,26 @@ func (a *App) processTelegramUpdateWithDB(
 	case "alerts", "allerts":
 		return a.handlePriceAlertCommand(ctx, db, update, lang)
 	case "start":
-		a.sendScreen(ctx, chatID, a.startScreen(chatID, lang, time.Now().UTC()))
+		reply, err := a.startCommandScreen(ctx, db, chatID, lang, update.Message.CommandArguments())
+		if err != nil {
+			return err
+		}
+		a.sendScreen(ctx, chatID, reply)
+	case "invite":
+		reply, err := a.inviteScreen(ctx, db, chatID, lang)
+		if err != nil {
+			return err
+		}
+		a.sendScreen(ctx, chatID, reply)
+	case "stats":
+		if !a.isOwner(chatID) {
+			return nil
+		}
+		reply, err := a.statsScreen(ctx, db, lang, defaultStatsDays)
+		if err != nil {
+			return err
+		}
+		a.sendScreen(ctx, chatID, reply)
 	case "language":
 		a.sendSafeMessage(ctx, chatID, apptelegram.Text(lang, "lang_sel"), apptelegram.LanguageKeyboard())
 	case "subscribe":

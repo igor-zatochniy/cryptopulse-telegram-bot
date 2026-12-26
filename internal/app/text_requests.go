@@ -74,15 +74,15 @@ func (a *App) textRequestScreen(ctx context.Context, db databaseExecutor, update
 		heading := fmt.Sprintf(apptelegram.AlertText(lang, "too_far"), apptelegram.FormatUSD(lang, target))
 		return a.alertLevelsScreen(chatID, lang, symbol, heading, now), nil
 	}
-	alerts, problem, err := a.createPriceAlertsAtLevels(ctx, db, updateID, chatID, lang, symbol,
-		[]alertLevel{{Target: target, Rising: target > entry.Current}})
+	levels, pair := []alertLevel{{Target: target, Rising: target > entry.Current}}, oppositeLevel(entry.Current, target)
+	alerts, problem, err := a.createPriceAlertsAtLevels(ctx, db, updateID, chatID, lang, symbol, levels, 0)
 	if err != nil {
 		return screen{}, err
 	}
 	if problem != "" {
-		return a.levelProblemScreen(chatID, lang, symbol, problem, target), nil
+		return a.levelProblemScreen(ctx, db, chatID, lang, symbol, problem, levels, pair)
 	}
-	reply := a.alertCreatedScreen(lang, symbol, alerts, oppositeLevel(entry.Current, target))
+	reply := a.alertCreatedScreen(lang, symbol, alerts, pair)
 	if request.InUAH {
 		// Показуємо число, яке написала людина, а не перераховане назад з округленого рівня.
 		named := slices.MinFunc(inHryvnia, func(x, y float64) int {

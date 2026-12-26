@@ -73,6 +73,23 @@ func setRequiredEnvironment(t *testing.T) {
 	t.Setenv("METRICS_SECRET", "metrics-secret")
 	t.Setenv("PRICE_ALERTS_ENABLED", "")
 	t.Setenv("PRICE_CARDS_ENABLED", "")
+	t.Setenv("OWNER_CHAT_ID", "")
+}
+
+func TestOwnerChatIDIsOptionalPrivateChat(t *testing.T) {
+	setRequiredEnvironment(t)
+	for value, want := range map[string]int64{"": 0, "123456789": 123456789} {
+		t.Setenv("OWNER_CHAT_ID", value)
+		if cfg, err := Load(); err != nil || cfg.OwnerChatID != want {
+			t.Fatalf("%q: owner=%d, err=%v", value, cfg.OwnerChatID, err)
+		}
+	}
+	for _, value := range []string{"-100", "0", "@name"} {
+		t.Setenv("OWNER_CHAT_ID", value)
+		if _, err := Load(); err == nil {
+			t.Fatalf("accepted OWNER_CHAT_ID %q", value)
+		}
+	}
 }
 
 func TestPriceCardsAreOnUnlessDisabled(t *testing.T) {

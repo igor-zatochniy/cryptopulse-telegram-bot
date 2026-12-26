@@ -6,6 +6,8 @@ import (
 	"slices"
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
+
+	apptelegram "github.com/igor-zatochniy/cryptopulse-telegram-bot/internal/telegram"
 )
 
 // Оновлюємо лише default scope; власні команди й спеціальні chat scopes не видаляємо.
@@ -14,16 +16,8 @@ func (a *App) syncCommandMenu(ctx context.Context) {
 		return
 	}
 	scope := tgbotapi.NewBotCommandScopeDefault()
-	var defaults []tgbotapi.BotCommand
-	ukrainian := menuCommands("Мої алерти", "Налаштування", "Що можна написати")
-	for _, locale := range []struct {
-		code    string
-		managed []tgbotapi.BotCommand
-	}{
-		{"", ukrainian},
-		{"uk", ukrainian},
-		{"en", menuCommands("My alerts", "Settings", "What you can send")},
-		{"ru", menuCommands("Мои алерты", "Настройки", "Что можно написать")},
+	for _, locale := range []struct{ code, lang string }{
+		{"", "ua"}, {"uk", "ua"}, {"en", "en"}, {"ru", "ru"},
 	} {
 		if ctx.Err() != nil {
 			return
@@ -33,17 +27,7 @@ func (a *App) syncCommandMenu(ctx context.Context) {
 			slog.Warn("failed to read Telegram command menu", "language", locale.code, "error", a.safeTelegramError(err))
 			return
 		}
-		if len(commands) == 0 {
-			commands = append([]tgbotapi.BotCommand(nil), defaults...)
-		}
-		if len(commands) == 0 {
-			commands = []tgbotapi.BotCommand{
-				{Command: "start", Description: "Start"}, {Command: "price", Description: "Current prices"},
-				{Command: "subscribe", Description: "Subscribe"}, {Command: "unsubscribe", Description: "Unsubscribe"},
-				{Command: "interval", Description: "Update interval"}, {Command: "language", Description: "Language"},
-			}
-		}
-		commands = withMenuCommands(commands, locale.managed)
+		commands = withMenuCommands(commands, menuCommands(locale.lang))
 		if len(commands) > 100 {
 			slog.Warn("Telegram command menu is full; add new commands manually", "language", locale.code)
 			continue
@@ -55,28 +39,25 @@ func (a *App) syncCommandMenu(ctx context.Context) {
 			slog.Warn("failed to update Telegram command menu", "language", locale.code, "error", a.safeTelegramError(err))
 			return
 		}
-		if locale.code == "" {
-			defaults = commands
-		}
 	}
 }
 
-func menuCommands(alerts, settings, help string) []tgbotapi.BotCommand {
-	return []tgbotapi.BotCommand{
-		{Command: "alerts", Description: alerts}, {Command: "settings", Description: settings}, {Command: "help", Description: help},
+func menuCommands(lang string) []tgbotapi.BotCommand {
+	names := []string{"start", "alerts", "price", "settings", "invite", "subscribe", "unsubscribe", "interval", "language", "help"}
+	commands := make([]tgbotapi.BotCommand, len(names))
+	for i, name := range names {
+		commands[i] = tgbotapi.BotCommand{Command: name, Description: apptelegram.CommandDescription(lang, name)}
 	}
+	return commands
 }
 
-// withMenuCommands оновлює описи керованих команд і додає відсутні; решту меню не змінює.
-func withMenuCommands(commands, managed []tgbotapi.BotCommand) []tgbotapi.BotCommand {
-	result := append([]tgbotapi.BotCommand(nil), commands...)
-	for _, command := range managed {
-		index := slices.IndexFunc(result, func(existing tgbotapi.BotCommand) bool { return existing.Command == command.Command })
-		if index < 0 {
+// withMenuCommands ставить команди бота першими й однаковою мовою; додані вручну лишаються після них.
+func withMenuCommands(existing, managed []tgbotapi.BotCommand) []tgbotapi.BotCommand {
+	result := slices.Clone(managed)
+	for _, command := range existing {
+		if !slices.ContainsFunc(managed, func(own tgbotapi.BotCommand) bool { return own.Command == command.Command }) {
 			result = append(result, command)
-			continue
 		}
-		result[index].Description = command.Description
 	}
 	return result
 }

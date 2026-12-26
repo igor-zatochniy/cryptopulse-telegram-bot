@@ -19,7 +19,6 @@ import (
 
 const (
 	notificationPriceAlert = "price_alert"
-	maxActivePriceAlerts   = 10
 	priceAlertBatchLimit   = 100
 )
 
@@ -108,9 +107,9 @@ func alertPercentBetween(base, target float64) (float64, error) {
 	return percent, nil
 }
 
-// priceAlertBase повертає свіжу ціну й кількість зайнятих місць у ліміті чату.
+// priceAlertBase повертає свіжу ціну й кількість вільних місць чату; місце алерта replacing вважається вільним.
 // Inbox утримує chat lock: перевірка ліміту й INSERT серіалізовані між replicas.
-func (a *App) priceAlertBase(ctx context.Context, db databaseExecutor, chatID int64, symbol string) (PriceEntry, int, string, error) {
+func (a *App) priceAlertBase(ctx context.Context, db databaseExecutor, chatID int64, symbol string, replacing int64) (PriceEntry, int, string, error) {
 	entry, ok := a.priceCache.Load(symbol)
 	if !ok || entry.UpdatedAt.IsZero() {
 		return PriceEntry{}, 0, "stale", nil
@@ -118,15 +117,16 @@ func (a *App) priceAlertBase(ctx context.Context, db databaseExecutor, chatID in
 	var count int
 	var databaseNow time.Time
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*), clock_timestamp() FROM price_alerts AS pa
-		WHERE pa.chat_id = $1 AND (pa.status = 'active' OR EXISTS (
+		WHERE pa.chat_id = $1 AND pa.id <> $2 AND (pa.status = 'active' OR EXISTS (
 			SELECT 1 FROM notification_jobs WHERE price_alert_id = pa.id AND status IN ('pending', 'sending')
-		))`, chatID).Scan(&count, &databaseNow); err != nil {
+		))`, chatID, replacing).Scan(&count, &databaseNow); err != nil {
 		return PriceEntry{}, 0, "", err
 	}
 	if entry.UpdatedAt.After(databaseNow) || priceAge(databaseNow, entry.UpdatedAt) > priceFreshnessLimit {
 		return PriceEntry{}, 0, "stale", nil
 	}
-	return entry, count, "", nil
+	stats, err := loadInviteStats(ctx, db, chatID)
+	return entry, stats.places() - count, "", err
 }
 
 func insertPriceAlert(ctx context.Context, db databaseExecutor, updateID int64, alert *priceAlert) error {
@@ -138,7 +138,7 @@ func insertPriceAlert(ctx context.Context, db databaseExecutor, updateID int64, 
 }
 
 func (a *App) createPriceAlert(ctx context.Context, db databaseExecutor, updateID, chatID int64, lang, symbol string, percent float64) (priceAlert, string, error) {
-	entry, count, problem, err := a.priceAlertBase(ctx, db, chatID, symbol)
+	entry, free, problem, err := a.priceAlertBase(ctx, db, chatID, symbol, 0)
 	if err != nil || problem != "" {
 		return priceAlert{}, problem, err
 	}
@@ -146,21 +146,25 @@ func (a *App) createPriceAlert(ctx context.Context, db databaseExecutor, updateI
 	if err != nil {
 		return priceAlert{}, "invalid", nil
 	}
-	if count >= maxActivePriceAlerts {
-		return priceAlert{}, "limit", nil
+	if free < 1 {
+		return priceAlert{Symbol: symbol, Percent: percent, Base: entry.Current, Target: target}, "limit", nil
 	}
 	alert := priceAlert{ChatID: chatID, Symbol: symbol, Lang: lang, Percent: percent, Base: entry.Current, BaseAt: entry.UpdatedAt, Target: target}
 	err = insertPriceAlert(ctx, db, updateID, &alert)
 	if errors.Is(err, sql.ErrNoRows) {
 		return priceAlert{}, "duplicate", nil
 	}
-	return alert, "", err
+	if err != nil {
+		return priceAlert{}, "", err
+	}
+	return alert, "", a.noteFirstAlert(ctx, db, chatID)
 }
 
 // createPriceAlertsAtLevels ставить алерти рівно на ціни з кнопок. Рівні, які ціна вже пройшла, пропускаються;
 // для вже активного рівня повертається наявний алерт, тому повторне натискання безпечне.
-func (a *App) createPriceAlertsAtLevels(ctx context.Context, db databaseExecutor, updateID, chatID int64, lang, symbol string, levels []alertLevel) ([]priceAlert, string, error) {
-	entry, count, problem, err := a.priceAlertBase(ctx, db, chatID, symbol)
+// replacing — алерт, який поступається місцем новому: його скасовуємо, лише коли новий уже поставлено.
+func (a *App) createPriceAlertsAtLevels(ctx context.Context, db databaseExecutor, updateID, chatID int64, lang, symbol string, levels []alertLevel, replacing int64) ([]priceAlert, string, error) {
+	entry, free, problem, err := a.priceAlertBase(ctx, db, chatID, symbol, replacing)
 	if err != nil || problem != "" {
 		return nil, problem, err
 	}
@@ -189,7 +193,7 @@ func (a *App) createPriceAlertsAtLevels(ctx context.Context, db databaseExecutor
 	if len(alerts) == 0 {
 		return nil, "passed", nil
 	}
-	if missing > 0 && count+missing > maxActivePriceAlerts {
+	if missing > 0 && missing > free {
 		return nil, "limit", nil
 	}
 	for i := range alerts {
@@ -204,7 +208,15 @@ func (a *App) createPriceAlertsAtLevels(ctx context.Context, db databaseExecutor
 			return nil, "", err
 		}
 	}
-	return alerts, "", nil
+	if replacing > 0 && alerts[0].ID != replacing {
+		if _, err := a.cancelPriceAlert(ctx, db, chatID, replacing); err != nil {
+			return nil, "", err
+		}
+	}
+	if missing == 0 {
+		return alerts, "", nil
+	}
+	return alerts, "", a.noteFirstAlert(ctx, db, chatID)
 }
 
 // listPriceAlerts повертає алерти, які займають місце в ліміті чату, і скасований removedID, якщо його ще можна повернути.
@@ -244,14 +256,14 @@ func (a *App) restorePriceAlert(ctx context.Context, db databaseExecutor, chatID
 	if err != nil || alert.Status == "active" {
 		return alert, "", err
 	}
-	entry, count, problem, err := a.priceAlertBase(ctx, db, chatID, alert.Symbol)
+	entry, free, problem, err := a.priceAlertBase(ctx, db, chatID, alert.Symbol, 0)
 	if err != nil || problem != "" {
 		return alert, problem, err
 	}
 	if alert.Target == entry.Current || (alert.Target > entry.Current) != (alert.Percent > 0) {
 		return alert, "passed", nil
 	}
-	if count >= maxActivePriceAlerts {
+	if free < 1 {
 		return alert, "limit", nil
 	}
 	if _, err := db.ExecContext(ctx, `DELETE FROM price_alert_crossings WHERE alert_id = $1`, id); err != nil {

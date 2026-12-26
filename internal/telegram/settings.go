@@ -54,7 +54,7 @@ func nextLanguage(lang string) string {
 }
 
 // SettingsKeyboard — рядок на кожне налаштування з поточним значенням.
-func SettingsKeyboard(lang, digest string, quietNights, alertsEnabled bool) *tgbotapi.InlineKeyboardMarkup {
+func SettingsKeyboard(lang, digest string, quietNights, alertsEnabled, canInvite bool) *tgbotapi.InlineKeyboardMarkup {
 	night, nightCallback := "night_loud", SettingsQuietOnCallback
 	if quietNights {
 		night, nightCallback = "night_quiet", SettingsQuietOffCallback
@@ -66,8 +66,11 @@ func SettingsKeyboard(lang, digest string, quietNights, alertsEnabled bool) *tgb
 		tgbotapi.NewInlineKeyboardRow(tgbotapi.NewInlineKeyboardButtonData(SettingsText(lang, "language"), SettingsLanguagePrefix+nextLanguage(lang))),
 	}
 	if alertsEnabled {
-		rows = append(rows, tgbotapi.NewInlineKeyboardRow(
-			tgbotapi.NewInlineKeyboardButtonData(DigestText(lang, "btn_mine"), AlertListCallback)))
+		row := tgbotapi.NewInlineKeyboardRow(tgbotapi.NewInlineKeyboardButtonData(DigestText(lang, "btn_mine"), AlertListCallback))
+		if canInvite {
+			row = append(row, inviteButton(lang))
+		}
+		rows = append(rows, row)
 	}
 	keyboard := tgbotapi.NewInlineKeyboardMarkup(rows...)
 	return &keyboard

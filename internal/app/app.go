@@ -147,6 +147,7 @@ type App struct {
 	metricsSecret      string
 	priceAlertsEnabled bool
 	priceCardsEnabled  bool
+	ownerChatID        int64
 	cardImages         cardImages
 	producerMu         sync.Mutex
 	producerWG         sync.WaitGroup

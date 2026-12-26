@@ -66,6 +66,7 @@ func Run(ctx context.Context, cfg config.Config) error {
 		metricsSecret:      cfg.MetricsSecret,
 		priceAlertsEnabled: cfg.PriceAlertsEnabled,
 		priceCardsEnabled:  cfg.PriceCardsEnabled,
+		ownerChatID:        cfg.OwnerChatID,
 	}
 
 	runCtx, stopRun := context.WithCancel(ctx)
