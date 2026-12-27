@@ -109,6 +109,7 @@ func (a *App) createCronNotificationJobs(ctx context.Context) (int, error) {
 		SELECT s.chat_id,
 		       COALESCE(s.language_code, 'ua') AS language_code,
 		       s.digest_minute IS NOT NULL AS digest,
+		       COALESCE(s.interval_minutes, 60) AS interval_minutes,
 		       claim_clock.claimed_at
 		FROM subscribers AS s
 		CROSS JOIN claim_clock
@@ -136,9 +137,9 @@ func (a *App) createCronNotificationJobs(ctx context.Context) (int, error) {
 		SET cron_claimed_until = due.claimed_at + INTERVAL '15 minute'
 		FROM due
 		WHERE s.chat_id = due.chat_id
-		RETURNING s.chat_id, due.language_code, due.digest, due.claimed_at
+		RETURNING s.chat_id, due.language_code, due.digest, due.interval_minutes, due.claimed_at
 	)
-	SELECT chat_id, language_code, digest, claimed_at FROM claimed`,
+	SELECT chat_id, language_code, digest, interval_minutes, claimed_at FROM claimed`,
 		workers.CronBatchLimit, a.kyivMinute(claimedAt), a.pricesFresh(time.Now().UTC()), digestCatchUpMinutes, clockChangedAt, clockShift)
 	if err != nil {
 		appmetrics.DBOperationsTotal.WithLabelValues("create_notification_jobs", "error").Inc()
@@ -147,16 +148,17 @@ func (a *App) createCronNotificationJobs(ctx context.Context) (int, error) {
 	defer rows.Close()
 
 	type rowData struct {
-		chatID int64
-		lang   string
-		digest bool
-		at     time.Time
+		chatID   int64
+		lang     string
+		digest   bool
+		interval int
+		at       time.Time
 	}
 
 	var dueRows []rowData
 	for rows.Next() {
 		var r rowData
-		if err := rows.Scan(&r.chatID, &r.lang, &r.digest, &r.at); err != nil {
+		if err := rows.Scan(&r.chatID, &r.lang, &r.digest, &r.interval, &r.at); err != nil {
 			appmetrics.DBOperationsTotal.WithLabelValues("create_notification_jobs", "error").Inc()
 			return 0, err
 		}
@@ -167,13 +169,11 @@ func (a *App) createCronNotificationJobs(ctx context.Context) (int, error) {
 		return 0, err
 	}
 
-	var digestChatIDs []int64
+	dueChatIDs := make([]int64, 0, len(dueRows))
 	for _, due := range dueRows {
-		if due.digest {
-			digestChatIDs = append(digestChatIDs, due.chatID)
-		}
+		dueChatIDs = append(dueChatIDs, due.chatID)
 	}
-	digestAlerts, err := a.loadDigestAlerts(dbCtx, tx, digestChatIDs)
+	alerts, err := a.loadDigestAlerts(dbCtx, tx, dueChatIDs)
 	if err != nil {
 		appmetrics.DBOperationsTotal.WithLabelValues("create_notification_jobs", "error").Inc()
 		return 0, err
@@ -186,23 +186,18 @@ func (a *App) createCronNotificationJobs(ctx context.Context) (int, error) {
 	encodedCards := make([]string, 0, len(dueRows))
 	digests := make([]bool, 0, len(dueRows))
 	for _, due := range dueRows {
-		var text, card string
+		var message screen
 		if due.digest {
-			digest := a.digestScreen(due.lang, digestAlerts[due.chatID], due.at)
-			text, card = digest.text, digest.card.encode()
+			message = a.digestScreen(due.lang, alerts[due.chatID], due.at)
 		} else {
-			header := fmt.Sprintf(
-				apptelegram.Text(due.lang, "alert_hdr"),
-				a.formatScheduledNotificationTime(due.at),
-			)
-			text = fmt.Sprintf("%s\n\n%s", header, a.getFormattedPricesFromCache(due.lang))
+			message = a.intervalScreen(due.lang, due.interval, alerts[due.chatID], due.at)
 		}
 
 		chatIDs = append(chatIDs, due.chatID)
 		languages = append(languages, due.lang)
-		texts = append(texts, text)
+		texts = append(texts, message.text)
 		scheduledAt = append(scheduledAt, due.at)
-		encodedCards = append(encodedCards, card)
+		encodedCards = append(encodedCards, message.card.encode())
 		digests = append(digests, due.digest)
 	}
 
@@ -400,12 +395,9 @@ func (a *App) processNotificationJob(ctx context.Context, job NotificationJob) {
 		return
 	}
 
-	keyboard := apptelegram.RefreshKeyboard(job.Lang)
-	switch {
-	case job.Kind == notificationPriceAlert:
+	keyboard := apptelegram.DigestKeyboard(job.Lang, a.priceAlertsEnabled)
+	if job.Kind == notificationPriceAlert {
 		keyboard = a.triggeredAlertKeyboard(ctx, job)
-	case job.Digest:
-		keyboard = apptelegram.DigestKeyboard(job.Lang, a.priceAlertsEnabled)
 	}
 
 	settingsCtx, settingsCancel := context.WithTimeout(ctx, workers.NotificationSubscriptionCheckTimeout)

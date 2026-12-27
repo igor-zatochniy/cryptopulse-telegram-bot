@@ -143,7 +143,7 @@ func TestIntegrationGroupUpgradeMessageMovesChatData(t *testing.T) {
 	}
 	deliverAllNotificationsForTest(t, a)
 	got := delivered()
-	if len(got) != 2 || !strings.Contains(got[0], "BTC +5%. Reached") || !strings.Contains(got[1], "Scheduled update") {
+	if len(got) != 2 || !strings.Contains(got[0], "BTC +5%. Reached") || !strings.Contains(got[1], "Prices at ") {
 		t.Fatalf("delivered %q", got)
 	}
 	for _, message := range got {

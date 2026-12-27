@@ -33,7 +33,21 @@ var (
 		"SOL": {"solan", "solusd", "солан"},
 		"BNB": {"bnb", "бнб"},
 	}
-	coinWords       = map[string]string{"sol": "SOL", "сол": "SOL"}
+	coinWords = map[string]string{"sol": "SOL", "сол": "SOL"}
+
+	// Монети, за якими бот не стежить: людині кажемо про це прямо. Ці слова однозначні в будь-якому реченні.
+	otherCoinPrefixes = map[string][]string{
+		"XRP": {"xrp", "ripple", "ріпл", "рипл"}, "DOGE": {"doge", "доге", "додж"}, "ADA": {"cardano", "кардано"},
+		"TON": {"toncoin", "тонкоин", "тонкоїн"}, "TRX": {"trx", "tron"}, "LTC": {"ltc", "litecoin", "лайтко"}, "AVAX": {"avax", "avalanche"},
+		"DOT": {"polkadot"}, "LINK": {"chainlink"}, "SHIB": {"shib", "шиба"}, "PEPE": {"pepe", "пепе"}, "BCH": {"bch"},
+		"XLM": {"xlm"}, "XMR": {"xmr", "monero", "монеро"}, "HBAR": {"hbar"}, "USDT": {"usdt", "tether", "юсдт"}, "USDC": {"usdc"},
+	}
+	// А ці збігаються зі звичайними словами, тому рахуються, лише коли іншої назви в повідомленні немає.
+	otherCoinWords = map[string]string{
+		"ada": "ADA", "ton": "TON", "тон": "TON", "трон": "TRX", "dot": "DOT", "link": "LINK", "near": "NEAR", "uni": "UNI",
+		"atom": "ATOM", "apt": "APT", "arb": "ARB", "op": "OP", "sui": "SUI", "etc": "ETC", "fil": "FIL", "pol": "POL",
+		"matic": "POL", "icp": "ICP", "vet": "VET", "kas": "KAS", "wld": "WLD", "дож": "DOGE",
+	}
 	fallWords       = []string{"впад", "впас", "упад", "упас", "пада", "зниз", "сниз", "нижч", "ниже", "вниз", "мінус", "минус", "fall", "drop", "down", "below"}
 	percentWords    = []string{"відсот", "процент", "percent"}
 	hryvniaWords    = []string{"грн", "грив", "uah"}
@@ -103,6 +117,32 @@ func ParseAlertRequest(text string) (request AlertRequest, ok bool) {
 		request.Prices[i] *= multiplier
 	}
 	return request, true
+}
+
+// UnknownCoin називає монету з тексту, за якою бот не стежить; порожній рядок, якщо такої немає.
+func UnknownCoin(text string) string {
+	if len([]rune(text)) > maxRequestLength {
+		return ""
+	}
+	found, only := "", true
+	for _, word := range requestWordPattern.FindAllString(strings.ToLower(text), -1) {
+		for coin, prefixes := range otherCoinPrefixes {
+			if startsWithAny(word, prefixes) {
+				return coin
+			}
+		}
+		switch coin := otherCoinWords[word]; {
+		case coin != "" && (found == "" || found == coin):
+			found = coin
+		case startsWithAny(word, hryvniaWords), startsWithAny(word, otherPriceWords), wordMultiplier(word) > 1:
+		default:
+			only = false
+		}
+	}
+	if !only {
+		return ""
+	}
+	return found
 }
 
 // numberSign повертає знак перед числом. Дефіс після слова — це тире: «btc-70000».

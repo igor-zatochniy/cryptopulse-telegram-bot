@@ -38,6 +38,8 @@ type priceAlert struct {
 	BaseAt  time.Time
 	Target  float64
 	Status  string
+	// Kept — алерт стояв ще до цього запиту.
+	Kept bool
 }
 
 type priceAlertCrossing struct {
@@ -159,7 +161,8 @@ func (a *App) createPriceAlert(ctx context.Context, db databaseExecutor, updateI
 }
 
 // createPriceAlertsAtLevels ставить алерти рівно на ціни з кнопок. Рівні, які ціна вже пройшла, пропускаються;
-// для вже активного рівня повертається наявний алерт, тому повторне натискання безпечне.
+// для вже активного рівня повертається наявний алерт, тому повторне натискання безпечне. Поставлений щойно
+// вважаємо новим: друге натискання тієї самої кнопки має показати те саме підтвердження.
 // replacing — алерт, який поступається місцем новому: його скасовуємо, лише коли новий уже поставлено.
 func (a *App) createPriceAlertsAtLevels(ctx context.Context, db databaseExecutor, updateID, chatID int64, lang, symbol string, levels []alertLevel, replacing int64) ([]priceAlert, string, error) {
 	entry, free, problem, err := a.priceAlertBase(ctx, db, chatID, symbol, replacing)
@@ -178,9 +181,9 @@ func (a *App) createPriceAlertsAtLevels(ctx context.Context, db databaseExecutor
 			return nil, "invalid", nil
 		}
 		alert := priceAlert{ChatID: chatID, Symbol: symbol, Lang: lang, Percent: percent, Base: entry.Current, BaseAt: entry.UpdatedAt, Target: level.Target}
-		err = db.QueryRowContext(ctx, `SELECT id FROM price_alerts
+		err = db.QueryRowContext(ctx, `SELECT id, created_at < clock_timestamp() - INTERVAL '1 minute' FROM price_alerts
 			WHERE chat_id = $1 AND symbol = $2 AND target_price = $3 AND status = 'active'`,
-			chatID, symbol, level.Target).Scan(&alert.ID)
+			chatID, symbol, level.Target).Scan(&alert.ID, &alert.Kept)
 		if errors.Is(err, sql.ErrNoRows) {
 			missing++
 		} else if err != nil {

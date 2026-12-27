@@ -4,9 +4,11 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,23 +20,54 @@ import (
 // Рівень далі ніж у стільки разів від ціни вважаємо помилкою в числі.
 const farLevelRatio = 10
 
-// isPrivateText відрізняє текст, написаний боту особисто. У групах бот відповідає лише на команди.
-func isPrivateText(message *tgbotapi.Message) bool {
-	return message != nil && message.Chat != nil && message.Chat.IsPrivate() && message.Text != "" && !message.IsCommand()
+// isPrivateMessage відрізняє написане або надіслане боту особисто. У групах бот відповідає лише на команди.
+func isPrivateMessage(message *tgbotapi.Message) bool {
+	return message != nil && message.Chat != nil && message.Chat.IsPrivate() && !message.IsCommand() &&
+		(message.Text != "" || hasMedia(message))
 }
 
-// storedTextUpdate лишає від особистого повідомлення тільки потрібне для відповіді: без імені відправника
-// й без тексту, у якому немає монети або ціни. Переслане повідомлення — чужі слова, тому алерт воно не ставить.
-func storedTextUpdate(update tgbotapi.Update) ([]byte, error) {
-	message := update.Message
-	text := message.Text
-	if _, ok := apptelegram.ParseAlertRequest(text); !ok || message.ForwardDate != 0 {
-		text = "?"
+// hasMedia — голосове, стікер, фото тощо. Службові повідомлення, наприклад про закріплення, відповіді не потребують.
+func hasMedia(message *tgbotapi.Message) bool {
+	return message.Voice != nil || message.Audio != nil || message.Video != nil || message.VideoNote != nil ||
+		len(message.Photo) > 0 || message.Sticker != nil || message.Document != nil || message.Animation != nil ||
+		message.Location != nil || message.Contact != nil || message.Poll != nil || message.Dice != nil
+}
+
+// isPrivateEdit — виправлений текст або команда. Решта змін (наприклад, рух живої геопозиції) нічого не просить.
+func isPrivateEdit(message *tgbotapi.Message) bool {
+	return message != nil && message.Chat != nil && message.Chat.IsPrivate() && message.Text != ""
+}
+
+// withEditedMessage дає обробляти виправлене повідомлення як нове; про виправлення каже непорожній EditedMessage.
+func withEditedMessage(update tgbotapi.Update) tgbotapi.Update {
+	if update.Message == nil && isPrivateEdit(update.EditedMessage) {
+		update.Message = update.EditedMessage
 	}
-	return json.Marshal(tgbotapi.Update{UpdateID: update.UpdateID, Message: &tgbotapi.Message{
-		MessageID: message.MessageID, Date: message.Date, Text: text,
+	return update
+}
+
+// storedMessageUpdate лишає від особистого повідомлення тільки потрібне для відповіді: без імені відправника, без файлів
+// і без тексту, у якому немає монети або ціни. Переслане повідомлення — чужі слова, тому алерт воно не ставить.
+func storedMessageUpdate(update tgbotapi.Update) ([]byte, error) {
+	message := withEditedMessage(update).Message
+	stored := &tgbotapi.Message{
+		MessageID: message.MessageID, Date: message.Date, Text: "?",
 		Chat: &tgbotapi.Chat{ID: message.Chat.ID, Type: message.Chat.Type},
-	}})
+	}
+	_, understood := apptelegram.ParseAlertRequest(message.Text)
+	switch coin := apptelegram.UnknownCoin(message.Text); {
+	case message.Text == "":
+		stored.Text, stored.Voice = "", &tgbotapi.Voice{} // Який саме файл надіслали, для відповіді неважливо.
+	case message.ForwardDate != 0:
+	case understood:
+		stored.Text = message.Text
+	case coin != "":
+		stored.Text = coin
+	}
+	if update.Message == nil {
+		return json.Marshal(tgbotapi.Update{UpdateID: update.UpdateID, EditedMessage: stored})
+	}
+	return json.Marshal(tgbotapi.Update{UpdateID: update.UpdateID, Message: stored})
 }
 
 // textRequestScreen відповідає на звичайний текст: ставить алерт, показує монету або пояснює, що можна написати.
@@ -44,9 +77,13 @@ func (a *App) textRequestScreen(ctx context.Context, db databaseExecutor, update
 		return a.startScreen(chatID, lang, now), nil
 	}
 	request, ok := apptelegram.ParseAlertRequest(text)
+	unclear := a.helpScreen(chatID, lang, "help")
+	if coin := apptelegram.UnknownCoin(text); coin != "" {
+		unclear = unknownCoinScreen(lang, coin)
+	}
 	switch {
 	case !ok:
-		return a.helpScreen(chatID, lang), nil
+		return unclear, nil
 	case request.Percent != 0:
 		return a.createPercentAlertScreen(ctx, db, updateID, chatID, lang, request.Coin+"USDT", request.Percent)
 	case len(request.Prices) == 0:
@@ -64,15 +101,14 @@ func (a *App) textRequestScreen(ctx context.Context, db databaseExecutor, update
 	}
 	symbol, target := a.requestedLevel(request)
 	if symbol == "" {
-		return a.helpScreen(chatID, lang), nil
+		return unclear, nil
 	}
 	entry, ok := a.priceCache.Load(symbol)
 	if !ok {
 		return alertProblemScreen(lang, symbol, "stale"), nil
 	}
 	if ratio := target / entry.Current; ratio > farLevelRatio || ratio < 1.0/farLevelRatio {
-		heading := fmt.Sprintf(apptelegram.AlertText(lang, "too_far"), apptelegram.FormatUSD(lang, target))
-		return a.alertLevelsScreen(chatID, lang, symbol, heading, now), nil
+		return a.farLevelScreen(chatID, lang, symbol, target, now), nil
 	}
 	levels, pair := []alertLevel{{Target: target, Rising: target > entry.Current}}, oppositeLevel(entry.Current, target)
 	alerts, problem, err := a.createPriceAlertsAtLevels(ctx, db, updateID, chatID, lang, symbol, levels, 0)
@@ -133,8 +169,55 @@ func oppositeLevel(base, target float64) float64 {
 	return apptelegram.RoundPrice(2*base - target)
 }
 
-// helpScreen пояснює, що можна написати. У групі бот бачить лише команди.
-func (a *App) helpScreen(chatID int64, lang string) screen {
+// farLevelScreen: рівень так далеко, що це радше помилка в числі.
+func (a *App) farLevelScreen(chatID int64, lang, symbol string, target float64, now time.Time) screen {
+	heading := fmt.Sprintf(apptelegram.AlertText(lang, "too_far"), apptelegram.FormatUSD(lang, target))
+	return a.alertLevelsScreen(chatID, lang, symbol, heading, now)
+}
+
+// unknownCoinScreen каже, що за цією монетою бот не стежить, і дає вибрати з наявних. Порожній coin — назву не впізнано.
+func unknownCoinScreen(lang, coin string) screen {
+	heading := apptelegram.AlertText(lang, "other_coins")
+	if coin != "" {
+		heading = fmt.Sprintf(apptelegram.AlertText(lang, "other_coin"), coin)
+	}
+	return screen{
+		text: "*" + heading + "*\n" + apptelegram.AlertText(lang, "pick_coin"), keyboard: apptelegram.AlertCoinsKeyboard(lang),
+	}
+}
+
+// replaceEditedAlerts прибирає алерти, які поставила попередня редакція повідомлення, щойно нова поставила свій.
+func (a *App) replaceEditedAlerts(ctx context.Context, db databaseExecutor, updateID, chatID int64, messageID int) (bool, error) {
+	rows, err := db.QueryContext(ctx, `SELECT pa.id FROM price_alerts AS pa JOIN telegram_updates AS u ON u.update_id = pa.source_update_id
+		WHERE pa.chat_id = $1 AND pa.status = 'active' AND u.chat_id = $1 AND u.update_id <> $2
+		AND COALESCE(u.payload->'message', u.payload->'edited_message')->>'message_id' = $3::text
+		AND EXISTS (SELECT 1 FROM price_alerts WHERE chat_id = $1 AND source_update_id = $2)`,
+		chatID, updateID, strconv.Itoa(messageID))
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return false, err
+		}
+		ids = append(ids, id)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return false, err
+	}
+	for _, id := range ids {
+		if _, err := a.cancelPriceAlert(ctx, db, chatID, id); err != nil {
+			return false, err
+		}
+	}
+	return len(ids) > 0, nil
+}
+
+// helpScreen пояснює, що можна написати; heading — ключ заголовка. У групі бот бачить лише команди.
+func (a *App) helpScreen(chatID int64, lang, heading string) screen {
 	prefix := ""
 	if chatID < 0 {
 		prefix = "/alerts "
@@ -144,7 +227,7 @@ func (a *App) helpScreen(chatID int64, lang string) screen {
 		level = apptelegram.ExampleLevel(entry.Current)
 	}
 	return screen{
-		text: "*" + apptelegram.AlertText(lang, "help") + "*\n" + apptelegram.AlertText(lang, "help_note") + "\n\n" + strings.Join([]string{
+		text: "*" + apptelegram.AlertText(lang, heading) + "*\n" + apptelegram.AlertText(lang, "help_note") + "\n\n" + strings.Join([]string{
 			"`" + prefix + "btc " + level + "` " + apptelegram.AlertText(lang, "help_price"),
 			"`" + prefix + "eth +5%` " + apptelegram.AlertText(lang, "help_percent"),
 			"`" + prefix + "sol` " + apptelegram.AlertText(lang, "help_coin"),

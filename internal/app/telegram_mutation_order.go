@@ -40,7 +40,7 @@ func telegramMutationSetting(update tgbotapi.Update) string {
 		return ""
 	}
 	if update.Message != nil {
-		switch update.Message.Command() {
+		switch strings.ToLower(update.Message.Command()) {
 		case "subscribe", "unsubscribe":
 			return "subscription"
 		case "interval", "time":

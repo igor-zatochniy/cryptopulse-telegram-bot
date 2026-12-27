@@ -35,20 +35,23 @@ func (a *App) priceAlertCommandScreen(ctx context.Context, db databaseExecutor, 
 	if !a.priceAlertsEnabled {
 		return alertsDisabledScreen(lang), nil
 	}
-	symbol, ok := alertSymbol(args[0])
-	if !ok || len(args) > 2 {
-		return invalidAlertScreen(lang), nil
+	symbol, known := alertSymbol(args[0])
+	if known && len(args) == 1 {
+		return a.alertLevelsScreen(chatID, lang, symbol, "", time.Now().UTC()), nil
 	}
-	if len(args) == 2 {
+	if known && len(args) == 2 {
 		if percent, err := parseAlertPercent(args[1]); err == nil {
 			return a.createPercentAlertScreen(ctx, db, updateID, chatID, lang, symbol, percent)
 		}
-		if _, ok := apptelegram.ParseAlertRequest(args[0] + " " + args[1]); !ok {
-			return invalidAlertScreen(lang), nil
-		}
-		return a.textRequestScreen(ctx, db, updateID, chatID, lang, args[0]+" "+args[1])
 	}
-	return a.alertLevelsScreen(chatID, lang, symbol, "", time.Now().UTC()), nil
+	text := strings.Join(args, " ")
+	if _, understood := apptelegram.ParseAlertRequest(text); understood {
+		return a.textRequestScreen(ctx, db, updateID, chatID, lang, text)
+	}
+	if known {
+		return a.helpScreen(chatID, lang, "unclear"), nil
+	}
+	return unknownCoinScreen(lang, apptelegram.UnknownCoin(text)), nil
 }
 
 func (a *App) handlePriceAlertCallback(ctx context.Context, db databaseExecutor, update tgbotapi.Update, lang string) error {
@@ -157,11 +160,7 @@ func (a *App) priceAlertCallbackScreen(ctx context.Context, db databaseExecutor,
 			return a.createLevelAlertsScreen(ctx, db, updateID, chatID, lang, symbol, levels, pair, id)
 		}
 	}
-	return invalidAlertScreen(lang), nil
-}
-
-func invalidAlertScreen(lang string) screen {
-	return screen{text: apptelegram.AlertText(lang, "invalid"), keyboard: apptelegram.AlertCanceledKeyboard(lang, startCoin)}
+	return a.helpScreen(chatID, lang, "unclear"), nil
 }
 
 // alertProblemScreen пояснює, чому алерт не створено, і залишає кнопку для наступного кроку.
@@ -179,6 +178,10 @@ func (a *App) createPercentAlertScreen(ctx context.Context, db databaseExecutor,
 		return screen{}, err
 	}
 	pair := oppositeLevel(alert.Base, alert.Target)
+	if problem == "invalid" {
+		heading := fmt.Sprintf(apptelegram.AlertText(lang, "percent_far"), apptelegram.FormatAlertPercent(percent))
+		return a.alertLevelsScreen(chatID, lang, symbol, heading, time.Now().UTC()), nil
+	}
 	if problem != "" {
 		levels := []alertLevel{{Target: apptelegram.RoundPrice(alert.Target), Rising: percent > 0}}
 		return a.levelProblemScreen(ctx, db, chatID, lang, symbol, problem, levels, pair)
@@ -201,6 +204,8 @@ func (a *App) levelProblemScreen(ctx context.Context, db databaseExecutor, chatI
 	switch problem {
 	case "passed":
 		return a.passedLevelScreen(chatID, lang, symbol, levels[0].Target), nil
+	case "invalid":
+		return a.farLevelScreen(chatID, lang, symbol, levels[0].Target, time.Now().UTC()), nil
 	case "limit":
 		return a.limitScreen(ctx, db, chatID, lang, symbol, levels, pair)
 	default:

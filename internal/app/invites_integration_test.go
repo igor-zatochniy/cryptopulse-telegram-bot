@@ -198,11 +198,11 @@ func TestIntegrationStartLabelsMakeTheOwnerReport(t *testing.T) {
 	setPriceForTest(t, a, "ETHUSDT", 1752)
 	a.ownerChatID = 900
 	requireSQL(t, db, `INSERT INTO chat_sources (chat_id) VALUES (900)`)
-	if calls := sendCommandForTest(t, a, telegram, 1, 901, "/stats"); len(calls) != 0 {
+	if calls := sendCommandForTest(t, a, telegram, 1, 901, "/stats"); len(calls) != 1 || !strings.HasPrefix(calls[0].text, "*Такої команди немає*") {
 		t.Fatalf("stranger got the report: %+v", calls)
 	}
 	eth := sendCommandForTest(t, a, telegram, 2, 10, "/start Site_ETH")
-	if len(eth) != 1 || !strings.Contains(eth[0].text, "ETH зараз *$1 752*") {
+	if len(eth) != 1 || !strings.Contains(eth[0].text, "Або напиши свій: `eth 1900`") {
 		t.Fatalf("label with a coin: %+v", eth)
 	}
 	sendCommandForTest(t, a, telegram, 3, 10, "/alerts ETH +5")

@@ -233,6 +233,10 @@ func shouldOfferDigest(ctx context.Context, db databaseExecutor, chatID int64) (
 func (a *App) scheduleCommandScreen(ctx context.Context, db databaseExecutor, chatID int64, lang, argument string) (screen, error) {
 	minute, ok := apptelegram.ParseDigestTime(argument)
 	if ok {
+		// Хто сам написав час, той хоче отримувати зведення, навіть якщо раніше його вимкнув.
+		if err := a.subscribe(ctx, db, chatID, lang); err != nil {
+			return screen{}, err
+		}
 		if err := a.setDigestMinute(ctx, db, chatID, minute); err != nil {
 			return screen{}, err
 		}
@@ -245,7 +249,10 @@ func (a *App) scheduleCommandScreen(ctx context.Context, db databaseExecutor, ch
 		return screen{}, err
 	}
 	if !current.subscribed {
-		return a.subscriptionOffScreen(lang), nil
+		return screen{
+			text:     "*" + apptelegram.DigestText(lang, "bad_time") + "*\n" + apptelegram.DigestText(lang, "bad_time_off"),
+			keyboard: apptelegram.DigestOffKeyboard(lang, a.priceAlertsEnabled),
+		}, nil
 	}
 	return a.hoursScreen(lang, current, "bad_time"), nil
 }
@@ -300,14 +307,29 @@ func (a *App) loadDigestAlerts(ctx context.Context, db databaseExecutor, chatIDs
 	return alerts, rows.Err()
 }
 
-// digestScreen — зведення: що сталося, ціни й найближчий рівень.
+// digestScreen — зведення раз на день: що сталося, ціни й найближчий рівень.
 func (a *App) digestScreen(lang string, alerts []digestAlert, now time.Time) screen {
+	return a.pricesScreen(lang, alerts, apptelegram.DigestText(lang, "footer"), now)
+}
+
+// intervalScreen — те саме за інтервалом. Про спрацювання не нагадуємо: алерт щойно приходив окремо.
+func (a *App) intervalScreen(lang string, interval int, alerts []digestAlert, now time.Time) screen {
+	if !a.pricesFresh(time.Now().UTC()) {
+		// Застарілі ціни картка показала б як свіжі, а текст про них попереджає.
+		return screen{text: fmt.Sprintf(apptelegram.Text(lang, "alert_hdr"), a.formatScheduledNotificationTime(now)) +
+			"\n\n" + a.getFormattedPricesFromCache(lang)}
+	}
+	active := slices.DeleteFunc(slices.Clone(alerts), func(alert digestAlert) bool { return alert.firedAt.Valid })
+	return a.pricesScreen(lang, active, fmt.Sprintf(apptelegram.DigestText(lang, "often"), apptelegram.FormatInterval(lang, interval)), now)
+}
+
+func (a *App) pricesScreen(lang string, alerts []digestAlert, note string, now time.Time) screen {
 	heading := "*" + a.digestHeading(lang, alerts, now) + "*"
 	details := ""
 	if a.priceAlertsEnabled {
 		details = a.nearestLevelText(lang, alerts)
 	}
-	footer := "_" + apptelegram.DigestText(lang, "footer") + "_"
+	footer := "_" + note + "_"
 	caption := heading + "\n"
 	if details != "" {
 		caption += details + "\n"

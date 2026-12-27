@@ -292,3 +292,22 @@ func BenchmarkRender(b *testing.B) {
 		}
 	}
 }
+
+// Поля обох колонок однакові: перша крапка починається там, де текст, а остання закінчується за таке саме поле до краю.
+func TestInviteColumnsHaveEqualMargins(t *testing.T) {
+	picture := render(t, sampleCards()["invite"])
+	const firstRow = 120.0
+	first, last := -1.0, -1.0
+	for x := 0.0; x < cardWidth; x += 0.5 {
+		if at(picture, x, firstRow) == background || (x > 171 && x < 175) {
+			continue
+		}
+		if first < 0 {
+			first = x
+		}
+		last = x
+	}
+	if left, right := first, cardWidth-last; math.Abs(left-sideMargin) > 1 || math.Abs(right-sideMargin) > 1 {
+		t.Errorf("margins = %.1f and %.1f, want %.1f", left, right, sideMargin)
+	}
+}

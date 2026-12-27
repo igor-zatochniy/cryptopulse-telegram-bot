@@ -145,10 +145,18 @@ func (a *App) alertLevelsScreen(chatID int64, lang, symbol, heading string, now 
 	for i, percent := range alertLevelPercents {
 		ranges[i] = alertRange(entry.Current, percent)
 	}
+	// Ціна й рівні вже намальовані на картці, тому підпис короткий: екран вміщується на телефоні.
+	caption := heading + "\n" + hint
+	if chatID > 0 {
+		caption = heading + "\n" + fmt.Sprintf(apptelegram.AlertText(lang, "menu_own"), strings.ToLower(coin), apptelegram.ExampleLevel(entry.Current))
+	}
+	if entry.UpdatedAt.IsZero() || priceAge(now, entry.UpdatedAt) > priceFreshnessLimit {
+		caption += "\n\n" + apptelegram.Text(lang, "stale_data")
+	}
 	return screen{
 		text:     strings.Join(lines, "\n"),
 		keyboard: apptelegram.AlertLevelsKeyboard(lang, coin, ranges),
-		card:     a.levelsCard(lang, symbol, entry.Current, ranges, now),
+		card:     a.levelsCard(lang, symbol, entry.Current, ranges, caption, now),
 	}
 }
 
@@ -165,9 +173,16 @@ func (a *App) confirmAlerts(ctx context.Context, db databaseExecutor, chatID int
 func (a *App) alertCreatedScreen(lang, symbol string, alerts []priceAlert, pair float64, offerDigest bool) screen {
 	coin := coinLabel(symbol)
 	created := alerts[0]
-	ids := make([]int64, len(alerts))
-	for i, alert := range alerts {
-		ids[i] = alert.ID
+	// Скасувати можна лише те, що поставив цей запит: алерт, який стояв раніше, кнопка не чіпає.
+	var ids []int64
+	for _, alert := range alerts {
+		if !alert.Kept {
+			ids = append(ids, alert.ID)
+		}
+	}
+	heading := "done"
+	if len(ids) == 0 {
+		heading = "already"
 	}
 
 	var watching string
@@ -184,7 +199,7 @@ func (a *App) alertCreatedScreen(lang, symbol string, alerts []priceAlert, pair 
 	default:
 		watching = fmt.Sprintf(apptelegram.AlertText(lang, "watch_down"), coin, apptelegram.FormatUSD(lang, created.Target))
 	}
-	lines := []string{"*" + apptelegram.AlertText(lang, "done") + "*", "", watching}
+	lines := []string{"*" + apptelegram.AlertText(lang, heading) + "*", "", watching}
 
 	var card *messageCard
 	if entry, ok := a.priceCache.Load(symbol); ok {

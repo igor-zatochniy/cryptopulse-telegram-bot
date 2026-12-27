@@ -171,7 +171,7 @@ func TestMyAlertsKeyboardRemovesAndRestoresInPlace(t *testing.T) {
 	short := []MyAlert{{ID: 1, Name: "BTC"}, {ID: 2, Name: "SOL", Removed: true}, {ID: 3, Name: "ETH"}, {ID: 4, Name: "BNB"}}
 	if got, want := data(MyAlertsKeyboard("ua", short, true, false)), "Новий алерт=alerts_coin_BTC\n"+
 		"✕ BTC=alerts_del_1, Повернути=alerts_back_2, ✕ ETH=alerts_del_3\n✕ BNB=alerts_del_4\n"+
-		"Курс зараз=alerts_home, 🔄 Оновити=alerts_list"; got != want {
+		"Курс зараз=alerts_home, Оновити=alerts_list"; got != want {
 		t.Errorf("keyboard:\n%s\nwant:\n%s", got, want)
 	}
 	priced := []MyAlert{{ID: 1, Name: "BTC $51 926"}, {ID: 2, Name: "BTC $46 981"}, {ID: 3, Name: "ETH"}}

@@ -860,9 +860,12 @@ func (p *painter) invite() {
 	if rows := (most + slotsInRow - 1) / slotsInRow; rows > 3 {
 		step = 64 / float64(rows-1)
 	}
+	// Обидві колонки мають однакові поля: край ряду крапок збігається з краєм тексту.
+	const columnWidth = middle - 2*sideMargin
 	radius := min(10, step*0.4)
+	gap := (columnWidth - 2*radius) / (slotsInRow - 1)
 	for i, name := range []string{"you", "friend"} {
-		side, left := p.card.Slots[i], sideMargin+174*float64(i)
+		side, left := p.card.Slots[i], sideMargin+middle*float64(i)
 		p.text(p.body(15), left, 18, 20, muted, label(p.card.Lang, name))
 		amount, ink := fmt.Sprintf("+%d", side.Added), gold
 		if side.Added == 0 {
@@ -874,7 +877,7 @@ func (p *painter) invite() {
 			if slot >= side.Have {
 				ink = gold
 			}
-			p.dot(left+14+30*float64(slot%slotsInRow), firstRow+step*float64(slot/slotsInRow), radius, ink)
+			p.dot(left+radius+gap*float64(slot%slotsInRow), firstRow+step*float64(slot/slotsInRow), radius, ink)
 		}
 		p.text(p.body(13), left, 200, 18, muted, fmt.Sprintf(label(p.card.Lang, "places"), side.total()))
 	}

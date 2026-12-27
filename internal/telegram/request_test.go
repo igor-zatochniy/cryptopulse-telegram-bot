@@ -42,3 +42,26 @@ func TestExampleLevelIsRound(t *testing.T) {
 		}
 	}
 }
+
+func TestUnknownCoin(t *testing.T) {
+	for text, want := range map[string]string{
+		"doge": "DOGE", "Doge 0.5": "DOGE", "скільки коштує ripple": "XRP", "xrp +5%": "XRP", "usdt 45": "USDT", "ton 3$": "TON", "тон": "TON",
+		// Збіги зі звичайними словами в реченні — не монети.
+		"near me": "", "a link for you": "", "привіт": "", "55000": "", "btc 70000": "", "": "",
+	} {
+		if got := UnknownCoin(text); got != want {
+			t.Errorf("UnknownCoin(%q) = %q, want %q", text, got, want)
+		}
+	}
+	// У черзі зберігається лише назва монети, тому вона має впізнаватися вдруге.
+	for coin := range otherCoinPrefixes {
+		if got := UnknownCoin(coin); got != coin {
+			t.Errorf("stored %q is read as %q", coin, got)
+		}
+	}
+	for _, coin := range otherCoinWords {
+		if got := UnknownCoin(coin); got != coin {
+			t.Errorf("stored %q is read as %q", coin, got)
+		}
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
@@ -150,6 +151,8 @@ type App struct {
 	priceCardsEnabled  bool
 	ownerChatID        int64
 	cardImages         cardImages
+	// lastAlbum — останній альбом, на який бот уже відповів.
+	lastAlbum atomic.Value
 	// Сигнали будять обробників одразу після запису в БД. Без них відповідь чекала б опитування двох черг,
 	// по 2 секунди кожна; саме опитування лишається запасним шляхом.
 	updateSignals []chan struct{}

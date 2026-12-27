@@ -21,6 +21,7 @@ func (a *App) processTelegramUpdateWithDB(
 ) (processErr error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
+	update = withEditedMessage(update)
 
 	if update.CallbackQuery != nil {
 		if update.CallbackQuery.Message == nil {
@@ -67,8 +68,12 @@ func (a *App) processTelegramUpdateWithDB(
 
 			appmetrics.DBOperationsTotal.WithLabelValues("set_language", "success").Inc()
 			a.acknowledgeCallback(ctx, callbackID)
-			a.sendSafeMessage(ctx, chatID, apptelegram.Text(newLang, "lang_fixed"), nil)
-			return
+			reply, err := a.settingsScreen(ctx, db, chatID, newLang)
+			if err != nil {
+				return err
+			}
+			a.replaceScreen(ctx, update.CallbackQuery.Message, reply)
+			return nil
 		}
 
 		lang := a.getLangWithDB(ctx, db, chatID)
@@ -165,16 +170,32 @@ func (a *App) processTelegramUpdateWithDB(
 	}
 	lang := a.getLangWithDB(ctx, db, chatID)
 
-	if isPrivateText(update.Message) {
+	if isPrivateMessage(update.Message) {
+		if update.Message.Text == "" {
+			a.sendScreen(ctx, chatID, a.helpScreen(chatID, lang, "only_text"))
+			return nil
+		}
 		reply, err := a.textRequestScreen(ctx, db, int64(update.UpdateID), chatID, lang, update.Message.Text)
 		if err != nil {
 			return err
+		}
+		if update.EditedMessage != nil {
+			replaced, err := a.replaceEditedAlerts(ctx, db, int64(update.UpdateID), chatID, update.Message.MessageID)
+			if err != nil {
+				return err
+			}
+			if replaced {
+				reply.text = strings.Replace(reply.text, "\n\n", "\n\n"+apptelegram.AlertText(lang, "replaced")+"\n", 1)
+			}
 		}
 		a.sendScreen(ctx, chatID, reply)
 		return nil
 	}
 
-	cmd := update.Message.Command()
+	cmd := strings.ToLower(update.Message.Command())
+	if cmd == "stats" && !a.isOwner(chatID) {
+		cmd = "" // Для всіх, крім власника, такої команди немає.
+	}
 	switch cmd {
 	case "settings":
 		reply, err := a.settingsScreen(ctx, db, chatID, lang)
@@ -183,7 +204,7 @@ func (a *App) processTelegramUpdateWithDB(
 		}
 		a.sendScreen(ctx, chatID, reply)
 	case "help":
-		a.sendScreen(ctx, chatID, a.helpScreen(chatID, lang))
+		a.sendScreen(ctx, chatID, a.helpScreen(chatID, lang, "help"))
 	case "new":
 		if !a.priceAlertsEnabled {
 			a.sendScreen(ctx, chatID, alertsDisabledScreen(lang))
@@ -209,16 +230,13 @@ func (a *App) processTelegramUpdateWithDB(
 		}
 		a.sendScreen(ctx, chatID, reply)
 	case "stats":
-		if !a.isOwner(chatID) {
-			return nil
-		}
 		reply, err := a.statsScreen(ctx, db, lang, defaultStatsDays)
 		if err != nil {
 			return err
 		}
 		a.sendScreen(ctx, chatID, reply)
 	case "language":
-		a.sendSafeMessage(ctx, chatID, apptelegram.Text(lang, "lang_sel"), apptelegram.LanguageKeyboard())
+		a.sendSafeMessage(ctx, chatID, apptelegram.Text(lang, "lang_sel"), apptelegram.LanguageKeyboard(lang))
 	case "subscribe":
 		if err := a.subscribe(ctx, db, chatID, lang); err != nil {
 			appmetrics.DBOperationsTotal.WithLabelValues("subscribe", "error").Inc()
@@ -255,6 +273,11 @@ func (a *App) processTelegramUpdateWithDB(
 		a.sendScreen(ctx, chatID, reply)
 	case "price":
 		a.sendScreen(ctx, chatID, a.startScreen(chatID, lang, time.Now().UTC()))
+	default:
+		// У групі команда без @імені могла бути для іншого бота.
+		if chatID > 0 || strings.Contains(update.Message.CommandWithAt(), "@") {
+			a.sendScreen(ctx, chatID, a.helpScreen(chatID, lang, "no_command"))
+		}
 	}
 
 	return nil

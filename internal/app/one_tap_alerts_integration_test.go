@@ -198,8 +198,8 @@ func TestIntegrationEveryAlertScreenReplacesPreviousOne(t *testing.T) {
 		{"alerts_menu", "За яким рівнем стежити?", "alerts_set_BTC_74729_49819"},
 		{"alerts_add_BTC_+10", "Готово", "alerts_undo_BTC_1"},
 		{"alerts_del_1", "*BTC прибрано. Можна повернути*\n0 з 10 алертів", "alerts_back_1"},
-		{"alerts_set_DOGE_2_1", "Формат", "alerts_coin_BTC"},
-		{"alerts_unknown", "Формат", "alerts_coin_BTC"},
+		{"alerts_set_DOGE_2_1", "Не зрозумів рівень", "alerts_coin_BTC"},
+		{"alerts_unknown", "Не зрозумів рівень", "alerts_coin_BTC"},
 	} {
 		tapButtonForTest(t, a, 60+i, 706, tc.data)
 		reply := onlyReplyForTest(t, db, 60+i)

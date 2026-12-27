@@ -63,7 +63,7 @@ func (a *App) startTelegramPolling(ctx context.Context) {
 func (a *App) pollTelegramUpdates(ctx context.Context, poller *tgbotapi.BotAPI, offset int) (int, error) {
 	params := tgbotapi.Params{
 		"timeout":         strconv.Itoa(int(telegramPollTimeout / time.Second)),
-		"allowed_updates": `["message","callback_query"]`,
+		"allowed_updates": `["message","edited_message","callback_query"]`,
 	}
 	params.AddNonZero("offset", offset)
 	response, err := poller.MakeRequest("getUpdates", params)

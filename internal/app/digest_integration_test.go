@@ -144,7 +144,12 @@ func TestIntegrationTimeCommandSetsTheExactMinute(t *testing.T) {
 		t.Fatalf("hours: %+v", calls)
 	}
 	send(7, "/unsubscribe", "*Розсилку вимкнено*", "digest_on", 0)
-	send(8, "/time 10", "*Розсилку вимкнено*", "digest_on", 0)
+	// Вимкнену розсилку написаний час вмикає; незрозумілий час підказує, як це зробити.
+	send(8, "/time", "*Розсилку вимкнено*", "digest_on", 0)
+	send(9, "/time 25:00", "*Не зрозумів час*\nЗведення зараз вимкнено.", "digest_on", 0)
+	assertSQLCount(t, db, 0, `SELECT COUNT(*) FROM subscribers WHERE is_subscribed`)
+	send(10, "/time 10", "*Зведення щодня о 10:00*", "digest_hours", 600)
+	assertSQLCount(t, db, 1, `SELECT COUNT(*) FROM subscribers WHERE is_subscribed`)
 }
 
 func TestIntegrationDigestWaitsForFreshPrices(t *testing.T) {
@@ -228,8 +233,8 @@ func TestIntegrationSubscriptionStartsWithDailyDigest(t *testing.T) {
 		assertSQLCount(t, db, 1, `SELECT COUNT(*) FROM subscribers WHERE chat_id = 5 AND `+state)
 	}
 	step(2, "digest_at_480", "*Зведення щодня о 08:00*", "• 08:00", "digest_minute = 480 AND interval_minutes = 1440")
-	step(3, "digest_often", "⚙️ *Обери частоту", "digest_menu", "digest_minute = 480")
-	step(4, "int_360", "✅ Тепер я буду надсилати курс кожні 6 год.", "digest_menu", "digest_minute IS NULL AND interval_minutes = 360")
+	step(3, "digest_often", "*Обери частоту повідомлень*", "digest_menu", "digest_minute = 480")
+	step(4, "int_360", "Готово. Надсилатиму курс кожні 6 год.", "digest_menu", "digest_minute IS NULL AND interval_minutes = 360")
 	step(5, "digest_menu", "*Курс кожні 6 год*", "digest_at_540", "interval_minutes = 360")
 	step(6, "digest_at_1080", "*Зведення щодня о 18:00*", "• 18:00", "digest_minute = 1080")
 	step(7, "digest_off", "*Розсилку вимкнено*", "digest_on", "NOT is_subscribed AND digest_minute = 1080")

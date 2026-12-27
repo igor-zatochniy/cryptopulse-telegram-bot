@@ -39,25 +39,60 @@ func TestOppositeLevel(t *testing.T) {
 	}
 }
 
-func TestStoredTextUpdateKeepsOnlyTheRequest(t *testing.T) {
-	message := func(text string, forwarded int) tgbotapi.Update {
-		return tgbotapi.Update{UpdateID: 7, Message: &tgbotapi.Message{
-			MessageID: 3, Date: 100, Text: text, ForwardDate: forwarded, From: &tgbotapi.User{ID: 5, FirstName: "Ivan", UserName: "ivan"},
-			Chat: &tgbotapi.Chat{ID: 5, Type: "private", FirstName: "Ivan", UserName: "ivan"},
-		}}
-	}
-	for text, tc := range map[string]struct {
-		update tgbotapi.Update
-		kept   bool
+func TestStoredMessageKeepsOnlyTheRequest(t *testing.T) {
+	private := &tgbotapi.Chat{ID: 5, Type: "private", FirstName: "Ivan", UserName: "ivan"}
+	sender := &tgbotapi.User{ID: 5, FirstName: "Ivan", UserName: "ivan"}
+	for name, tc := range map[string]struct {
+		message tgbotapi.Message
+		want    string
 	}{
-		"btc 55000": {message("btc 55000", 0), true}, "мій пароль qwerty": {message("мій пароль qwerty", 0), false}, "eth 9000": {message("eth 9000", 50), false},
+		"request":      {tgbotapi.Message{Text: "btc 55000"}, `"text":"btc 55000"`},
+		"private text": {tgbotapi.Message{Text: "мій пароль qwerty"}, `"text":"?"`},
+		"forwarded":    {tgbotapi.Message{Text: "eth 9000", ForwardDate: 50}, `"text":"?"`},
+		"other coin":   {tgbotapi.Message{Text: "мій doge на 100500 коштує"}, `"text":"DOGE"`},
+		"voice":        {tgbotapi.Message{Voice: &tgbotapi.Voice{FileID: "secret"}}, `"voice":{"file_id":""`},
+		"photo":        {tgbotapi.Message{Photo: []tgbotapi.PhotoSize{{FileID: "secret"}}, Caption: "secret"}, `"voice":{"file_id":""`},
 	} {
-		payload, err := storedTextUpdate(tc.update)
-		if err != nil {
-			t.Fatal(err)
+		tc.message.MessageID, tc.message.Date, tc.message.Chat, tc.message.From = 3, 100, private, sender
+		for _, edited := range []bool{false, true} {
+			update := tgbotapi.Update{UpdateID: 7, Message: &tc.message}
+			if edited {
+				if tc.message.Text == "" {
+					continue // Зміна файлу або підпису нічого не просить.
+				}
+				update = tgbotapi.Update{UpdateID: 7, EditedMessage: &tc.message}
+			}
+			if !telegramUpdateNeedsProcessing(update) {
+				t.Errorf("%s is ignored, edited = %t", name, edited)
+			}
+			payload, err := storedMessageUpdate(update)
+			if err != nil {
+				t.Fatal(err)
+			}
+			stored := string(payload)
+			if !strings.Contains(stored, tc.want) || !strings.Contains(stored, `"message_id":3`) || !strings.Contains(stored, `"private"`) ||
+				strings.Contains(stored, `"edited_message"`) != edited {
+				t.Errorf("%s is stored as %s", name, stored)
+			}
+			for _, leaked := range []string{"ivan", "Ivan", "secret", "qwerty", "9000", "100500"} {
+				if strings.Contains(stored, leaked) {
+					t.Errorf("%s leaks %q: %s", name, leaked, stored)
+				}
+			}
 		}
-		if strings.Contains(string(payload), text) != tc.kept || strings.Contains(strings.ToLower(string(payload)), "ivan") || !strings.Contains(string(payload), `"private"`) {
-			t.Errorf("%q is stored as %s", text, payload)
+	}
+}
+
+func TestServiceMessagesAreIgnored(t *testing.T) {
+	private, group := &tgbotapi.Chat{ID: 5, Type: "private"}, &tgbotapi.Chat{ID: -5, Type: "group"}
+	for name, update := range map[string]tgbotapi.Update{
+		"pinned":        {Message: &tgbotapi.Message{Chat: private, PinnedMessage: &tgbotapi.Message{}}},
+		"group sticker": {Message: &tgbotapi.Message{Chat: group, Sticker: &tgbotapi.Sticker{}}},
+		"group edit":    {EditedMessage: &tgbotapi.Message{Chat: group, Text: "btc 70000"}},
+		"live location": {EditedMessage: &tgbotapi.Message{Chat: private, Location: &tgbotapi.Location{}}},
+	} {
+		if telegramUpdateNeedsProcessing(update) {
+			t.Errorf("%s asks nothing of the bot", name)
 		}
 	}
 }
@@ -65,11 +100,11 @@ func TestStoredTextUpdateKeepsOnlyTheRequest(t *testing.T) {
 func TestHelpScreenSuitsTheChat(t *testing.T) {
 	a := newScreenTestApp(time.Now().UTC())
 	for _, lang := range []string{"ua", "en", "ru"} {
-		if got := a.helpScreen(1, lang); !strings.Contains(got.text, "`btc 69000`") || strings.Contains(got.text, "/alerts") ||
+		if got := a.helpScreen(1, lang, "help"); !strings.Contains(got.text, "`btc 69000`") || strings.Contains(got.text, "/alerts") ||
 			keyboardData(got.keyboard) != "alerts_coin_BTC alerts_home settings_menu" {
 			t.Errorf("%s private help: %+v", lang, got)
 		}
-		if got := a.helpScreen(-1, lang).text; !strings.Contains(got, "`/alerts btc 69000`") {
+		if got := a.helpScreen(-1, lang, "help").text; !strings.Contains(got, "`/alerts btc 69000`") {
 			t.Errorf("%s group help: %s", lang, got)
 		}
 	}

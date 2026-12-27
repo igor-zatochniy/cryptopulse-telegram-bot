@@ -23,18 +23,17 @@ var messages = map[string]map[string]string{
 		"start_own":       "Або напиши свою ціну: `btc %s`",
 		"start_wait":      "Збираю свіжі ціни. Натисни «Оновити» за кілька секунд.",
 		"subscribe_first": "⚠️ Спершу увімкни підписку: /subscribe",
-		"interval_m":      "⚙️ *Обери частоту повідомлень:*",
-		"interval_set":    "✅ Тепер я буду надсилати курс кожні %s.",
-		"lang_sel":        "🌍 *Обери мову:*",
-		"lang_fixed":      "✅ Мову змінено на Українську!",
+		"interval_m":      "*Обери частоту повідомлень*",
+		"interval_set":    "Готово. Надсилатиму курс кожні %s.",
+		"lang_sel":        "*Обери мову*",
 		"price_data_time": "🕒 _Дані станом на %s (Київ)_",
 		"stale_data":      "⚠️ Частина даних застаріла: останнє успішне оновлення було понад 1 хв тому.",
-		"alert_hdr":       "🕒 *Планове оновлення (%s)*",
+		"alert_hdr":       "*Ціни на %s*",
 		"dynamics":        "Зміна за 24 години",
 		"delay_warning":   "⚠️ Доставку затримано; знімок цін може бути застарілим.",
 		"unit_m":          "хв",
 		"unit_h":          "год",
-		"btn_upd":         "🔄 Оновити",
+		"btn_upd":         "Оновити",
 		"db_err":          "❌ Виникла технічна помилка при збереженні даних. Спробуй трохи пізніше.",
 		"no_data":         "немає даних",
 		"city":            "Київ",
@@ -47,18 +46,17 @@ var messages = map[string]map[string]string{
 		"start_own":       "Or send your own price: `btc %s`",
 		"start_wait":      "Collecting fresh prices. Tap Update in a few seconds.",
 		"subscribe_first": "⚠️ Please subscribe first: /subscribe",
-		"interval_m":      "⚙️ *Choose alert frequency:*",
-		"interval_set":    "✅ Now I will send the rates every %s.",
-		"lang_sel":        "🌍 *Select your language:*",
-		"lang_fixed":      "✅ Language changed to English!",
+		"interval_m":      "*Choose how often*",
+		"interval_set":    "Done. I will send prices every %s.",
+		"lang_sel":        "*Choose your language*",
 		"price_data_time": "🕒 _Data as of %s (Kyiv)_",
 		"stale_data":      "⚠️ Some data is stale: the last successful update was more than 1 minute ago.",
-		"alert_hdr":       "🕒 *Scheduled update (%s)*",
+		"alert_hdr":       "*Prices at %s*",
 		"dynamics":        "Change over 24 hours",
 		"delay_warning":   "⚠️ Delivery was delayed; this price snapshot may be stale.",
 		"unit_m":          "min",
 		"unit_h":          "h",
-		"btn_upd":         "🔄 Update",
+		"btn_upd":         "Update",
 		"db_err":          "❌ A technical error occurred while saving data. Please try again later.",
 		"no_data":         "no data available",
 		"city":            "Kyiv",
@@ -71,18 +69,17 @@ var messages = map[string]map[string]string{
 		"start_own":       "Или напиши свою цену: `btc %s`",
 		"start_wait":      "Собираю свежие цены. Нажми «Обновить» через несколько секунд.",
 		"subscribe_first": "⚠️ Сначала включи подписку: /subscribe",
-		"interval_m":      "⚙️ *Выбери частоту уведомлений:*",
-		"interval_set":    "✅ Теперь я буду присылать курс каждые %s.",
-		"lang_sel":        "🌍 *Выбери язык:*",
-		"lang_fixed":      "✅ Язык изменен на Русский!",
+		"interval_m":      "*Выбери частоту сообщений*",
+		"interval_set":    "Готово. Буду присылать курс каждые %s.",
+		"lang_sel":        "*Выбери язык*",
 		"price_data_time": "🕒 _Данные на %s (Киев)_",
 		"stale_data":      "⚠️ Часть данных устарела: последнее успешное обновление было более 1 минуты назад.",
-		"alert_hdr":       "🕒 *Плановое обновление (%s)*",
+		"alert_hdr":       "*Цены на %s*",
 		"dynamics":        "Изменение за 24 часа",
 		"delay_warning":   "⚠️ Доставка задержалась; снимок цен может быть устаревшим.",
 		"unit_m":          "мин",
 		"unit_h":          "ч",
-		"btn_upd":         "🔄 Обновить",
+		"btn_upd":         "Обновить",
 		"db_err":          "❌ Произошла техническая ошибка при сохранении данных. Попробуй чуть позже.",
 		"no_data":         "нет данных",
 		"city":            "Киев",
@@ -150,15 +147,16 @@ func IntervalKeyboard(language string) *Keyboard {
 	)
 }
 
-// LanguageKeyboard створює клавіатуру підтримуваних мов.
-func LanguageKeyboard() *Keyboard {
-	return newKeyboard(
-		buttonRow(
-			newButton("🇺🇦 UA", "setlang_ua"),
-			newButton("🇺🇸 EN", "setlang_en"),
-			newButton("🇷🇺 RU", "setlang_ru"),
-		),
-	)
+// LanguageKeyboard створює клавіатуру підтримуваних мов; current позначає вибрану.
+func LanguageKeyboard(current string) *Keyboard {
+	var row []Button
+	for _, language := range []struct{ code, name string }{{"ua", "Українська"}, {"en", "English"}, {"ru", "Русский"}} {
+		if language.code == current {
+			language.name = "• " + language.name
+		}
+		row = append(row, newButton(language.name, "setlang_"+language.code))
+	}
+	return newKeyboard(row)
 }
 
 // IsRejectedRequest визначає відмову Telegram, яку повтор того самого запиту не виправить:

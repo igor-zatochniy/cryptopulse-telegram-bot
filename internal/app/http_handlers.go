@@ -319,9 +319,19 @@ func (a *App) acceptTelegramUpdate(ctx context.Context, payload []byte) error {
 		return nil
 	}
 
-	if isPrivateText(update.Message) {
+	message := withEditedMessage(update).Message
+	album := ""
+	if message != nil {
+		album = message.MediaGroupID
+	}
+	if album != "" && a.lastAlbum.Load() == album {
+		// Альбом приходить окремими повідомленнями, а відповідь потрібна одна.
+		appmetrics.WebhookUpdatesTotal.WithLabelValues("ignored").Inc()
+		return nil
+	}
+	if isPrivateMessage(message) {
 		var err error
-		if payload, err = storedTextUpdate(update); err != nil {
+		if payload, err = storedMessageUpdate(update); err != nil {
 			appmetrics.WebhookUpdatesTotal.WithLabelValues("persist_error").Inc()
 			slog.Error("failed to encode text request", "update_id", update.UpdateID, "error", err)
 			return err
@@ -335,6 +345,9 @@ func (a *App) acceptTelegramUpdate(ctx context.Context, payload []byte) error {
 		return err
 	}
 
+	if album != "" {
+		a.lastAlbum.Store(album)
+	}
 	if inserted {
 		appmetrics.WebhookUpdatesTotal.WithLabelValues("accepted").Inc()
 	} else {

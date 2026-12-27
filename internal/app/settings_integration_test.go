@@ -114,7 +114,7 @@ func TestIntegrationSettingsAreSavedInPlace(t *testing.T) {
 	step(4, "settings_lang_en", "*Settings*", "At night: silent", "language_code = 'en' AND quiet_nights")
 	step(5, "digest_on", "*Daily summary at 09:00*", "settings_menu", "is_subscribed AND quiet_nights")
 	step(6, "settings_menu", "*Settings*", "Summary: daily at 09:00", "is_subscribed")
-	step(7, "int_360", "✅", "digest_menu", "interval_minutes = 360")
+	step(7, "int_360", "Done.", "digest_menu", "interval_minutes = 360")
 	step(8, "settings_menu", "*Settings*", "Summary: every 6 h", "is_subscribed")
 	step(10, "settings_quiet_off", "*Settings*", "At night: with sound", "NOT quiet_nights")
 	// Старіша кнопка, яка прийшла пізніше, нічого не змінює.

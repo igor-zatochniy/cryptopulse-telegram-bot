@@ -34,14 +34,14 @@ var alertMessages = map[string]map[string]string{
 	"ua": {
 		"menu":        "За яким рівнем стежити?",
 		"menu_now":    "%s зараз %s",
-		"menu_custom": "Свій рівень: `/alerts %s +7.5`", "menu_text": "Або напиши свій рівень: `%s %s` чи `%s +7.5%%`",
+		"menu_custom": "Свій рівень: `/alerts %s +7.5`", "menu_text": "Або напиши свій рівень: `%s %s` чи `%s +7.5%%`", "menu_own": "Або напиши свій: `%s %s`",
 
 		"btn_both": "Так, у будь-який бік", "btn_only_up": "Лише вгору", "btn_only_down": "Лише вниз", "btn_other": "Інша монета", "btn_also": "Напиши й про %s",
 		"btn_next": "Далі %s", "btn_pullback": "Відкат %s", "btn_rebound": "Відскок %s",
 		"btn_cancel": "Скасувати", "btn_pick": "Обрати рівень",
 		"back": "Назад", "btn_new": "Новий алерт", "btn_restore": "Повернути", "btn_prices": "Курс зараз",
 
-		"done":       "Готово. Графіки можна закрити",
+		"done": "Готово. Графіки можна закрити", "already": "Це вже є у твоїх алертах",
 		"watch_up":   "Напишу, коли %s дійде до *%s*.",
 		"watch_down": "Напишу, коли %s впаде до *%s*.",
 		"watch_both": "Напишу, коли %s дійде до *%s* або впаде до *%s*.",
@@ -58,9 +58,12 @@ var alertMessages = map[string]map[string]string{
 		"no_uah":    "Зараз немає курсу гривні. Напиши рівень у доларах.",
 		"help":      "Напиши монету й ціну", "help_note": "Я перевіряю BTC, ETH, SOL і BNB кожні 15 секунд і напишу, коли ціна дійде до твого рівня.",
 		"help_price": "до ціни", "help_percent": "на відсоток від ціни зараз", "help_coin": "курс і готові рівні",
+		"no_command": "Такої команди немає", "only_text": "Розумію лише текст", "unclear": "Не зрозумів рівень",
+		"other_coin": "%s поки не відстежую", "other_coins": "Цю монету поки не відстежую", "pick_coin": "Стежу за BTC, ETH, SOL і BNB. Обери монету:",
+		"replaced":    "Попередній рівень із цього повідомлення прибрано.",
 		"undone":      "Скасовано. За цим рівнем більше не стежу.",
 		"undone_both": "Скасовано. За цими рівнями більше не стежу.",
-		"invalid":     "Формат: `/alerts BTC +7.5`. Монети: BTC, ETH, SOL, BNB. Зростання: 0.01–1000%; падіння: 0.01–99.99%. До двох знаків після крапки.",
+		"percent_far": "*%s це забагато*\nВгору можна до 1000%%, вниз до 99%%. Обери рівень.",
 		"stale":       "Зараз немає свіжої ціни, тому алерт не створено. Спробуй ще раз за кілька секунд.",
 		"limit":       "Усі місця зайняті. Прибери зайвий алерт",
 		"full":        "Усі %d місць зайняті", "full_swap": "Прибери один алерт, і я одразу поставлю %s. Ось найдальші від ціни:",
@@ -75,14 +78,14 @@ var alertMessages = map[string]map[string]string{
 	"en": {
 		"menu":        "Which level should I watch?",
 		"menu_now":    "%s is at %s now",
-		"menu_custom": "Your own level: `/alerts %s +7.5`", "menu_text": "Or send your own level: `%s %s` or `%s +7.5%%`",
+		"menu_custom": "Your own level: `/alerts %s +7.5`", "menu_text": "Or send your own level: `%s %s` or `%s +7.5%%`", "menu_own": "Or send your own: `%s %s`",
 
 		"btn_both": "Yes, either way", "btn_only_up": "Only up", "btn_only_down": "Only down", "btn_other": "Another coin", "btn_also": "Also tell me at %s",
 		"btn_next": "Next %s", "btn_pullback": "Pullback %s", "btn_rebound": "Rebound %s",
 		"btn_cancel": "Cancel", "btn_pick": "Pick a level",
 		"back": "Back", "btn_new": "New alert", "btn_restore": "Put back", "btn_prices": "Prices now",
 
-		"done":       "Done. You can close the charts",
+		"done": "Done. You can close the charts", "already": "This is already in your alerts",
 		"watch_up":   "I'll message you when %s reaches *%s*.",
 		"watch_down": "I'll message you when %s falls to *%s*.",
 		"watch_both": "I'll message you when %s reaches *%s* or falls to *%s*.",
@@ -99,9 +102,12 @@ var alertMessages = map[string]map[string]string{
 		"no_uah":    "There is no hryvnia rate right now. Send the level in dollars.",
 		"help":      "Send a coin and a price", "help_note": "I check BTC, ETH, SOL and BNB every 15 seconds and write when the price reaches your level.",
 		"help_price": "at a price", "help_percent": "at a percentage from the price now", "help_coin": "the price and ready levels",
+		"no_command": "There is no such command", "only_text": "I only read text", "unclear": "I did not get the level",
+		"other_coin": "I don't watch %s yet", "other_coins": "I don't watch this coin yet", "pick_coin": "I watch BTC, ETH, SOL and BNB. Pick a coin:",
+		"replaced":    "The previous level from this message is removed.",
 		"undone":      "Canceled. I no longer watch this level.",
 		"undone_both": "Canceled. I no longer watch these levels.",
-		"invalid":     "Format: `/alerts BTC +7.5`. Coins: BTC, ETH, SOL, BNB. Rise: 0.01–1000%; fall: 0.01–99.99%. Up to two decimal places.",
+		"percent_far": "*%s is too far*\nThe limit is 1000%% up and 99%% down. Pick a level.",
 		"stale":       "There is no fresh price right now, so the alert was not created. Try again in a few seconds.",
 		"limit":       "All slots are taken. Remove an alert first",
 		"full":        "All %d slots are taken", "full_swap": "Remove one alert and I will set %s right away. These are the farthest from the price:",
@@ -116,14 +122,14 @@ var alertMessages = map[string]map[string]string{
 	"ru": {
 		"menu":        "За каким уровнем следить?",
 		"menu_now":    "%s сейчас %s",
-		"menu_custom": "Свой уровень: `/alerts %s +7.5`", "menu_text": "Или напиши свой уровень: `%s %s` или `%s +7.5%%`",
+		"menu_custom": "Свой уровень: `/alerts %s +7.5`", "menu_text": "Или напиши свой уровень: `%s %s` или `%s +7.5%%`", "menu_own": "Или напиши свой: `%s %s`",
 
 		"btn_both": "Да, в любую сторону", "btn_only_up": "Только вверх", "btn_only_down": "Только вниз", "btn_other": "Другая монета", "btn_also": "Напиши и про %s",
 		"btn_next": "Дальше %s", "btn_pullback": "Откат %s", "btn_rebound": "Отскок %s",
 		"btn_cancel": "Отменить", "btn_pick": "Выбрать уровень",
 		"back": "Назад", "btn_new": "Новый алерт", "btn_restore": "Вернуть", "btn_prices": "Курс сейчас",
 
-		"done":       "Готово. Графики можно закрыть",
+		"done": "Готово. Графики можно закрыть", "already": "Это уже есть в твоих алертах",
 		"watch_up":   "Напишу, когда %s дойдёт до *%s*.",
 		"watch_down": "Напишу, когда %s упадёт до *%s*.",
 		"watch_both": "Напишу, когда %s дойдёт до *%s* или упадёт до *%s*.",
@@ -140,9 +146,12 @@ var alertMessages = map[string]map[string]string{
 		"no_uah":    "Сейчас нет курса гривны. Напиши уровень в долларах.",
 		"help":      "Напиши монету и цену", "help_note": "Я проверяю BTC, ETH, SOL и BNB каждые 15 секунд и напишу, когда цена дойдёт до твоего уровня.",
 		"help_price": "до цены", "help_percent": "на процент от цены сейчас", "help_coin": "курс и готовые уровни",
+		"no_command": "Такой команды нет", "only_text": "Понимаю только текст", "unclear": "Не понял уровень",
+		"other_coin": "%s пока не отслеживаю", "other_coins": "Эту монету пока не отслеживаю", "pick_coin": "Слежу за BTC, ETH, SOL и BNB. Выбери монету:",
+		"replaced":    "Прежний уровень из этого сообщения убран.",
 		"undone":      "Отменено. За этим уровнем больше не слежу.",
 		"undone_both": "Отменено. За этими уровнями больше не слежу.",
-		"invalid":     "Формат: `/alerts BTC +7.5`. Монеты: BTC, ETH, SOL, BNB. Рост: 0.01–1000%; падение: 0.01–99.99%. До двух знаков после точки.",
+		"percent_far": "*%s это слишком много*\nВверх можно до 1000%%, вниз до 99%%. Выбери уровень.",
 		"stale":       "Сейчас нет свежей цены, поэтому алерт не создан. Попробуй ещё раз через несколько секунд.",
 		"limit":       "Все места заняты. Убери лишний алерт",
 		"full":        "Все %d мест заняты", "full_swap": "Убери один алерт, и я сразу поставлю %s. Вот самые далёкие от цены:",
@@ -272,17 +281,27 @@ func StartAlertKeyboard(lang, coin string, levels AlertRange) *Keyboard {
 	)
 }
 
-// AlertLevelsKeyboard — вибір монети й рівня на одному екрані.
-func AlertLevelsKeyboard(lang, coin string, ranges []AlertRange) *Keyboard {
+// coinButtons — усі монети одним рядком; current позначає вибрану.
+func coinButtons(current string) []Button {
 	coins := make([]Button, 0, len(AlertCoins))
 	for _, name := range AlertCoins {
 		label := name
-		if name == coin {
+		if name == current {
 			label = "• " + name
 		}
 		coins = append(coins, newButton(label, AlertCoinPrefix+name))
 	}
-	rows := [][]Button{coins}
+	return coins
+}
+
+// AlertCoinsKeyboard — вибір монети, коли людина назвала ту, за якою бот не стежить.
+func AlertCoinsKeyboard(lang string) *Keyboard {
+	return newKeyboard(coinButtons(""), buttonRow(alertListButton(lang), newButton(AlertText(lang, "btn_prices"), AlertHomeCallback)))
+}
+
+// AlertLevelsKeyboard — вибір монети й рівня на одному екрані.
+func AlertLevelsKeyboard(lang, coin string, ranges []AlertRange) *Keyboard {
+	rows := [][]Button{coinButtons(coin)}
 	for _, levels := range ranges {
 		label := func(rising bool, price float64) string {
 			return fmt.Sprintf("%s %s%% · %s", alertArrow(rising), trimPercent(levels.Percent), FormatUSD(lang, price))
@@ -299,7 +318,7 @@ func AlertLevelsKeyboard(lang, coin string, ranges []AlertRange) *Keyboard {
 	return newKeyboard(rows...)
 }
 
-// AlertCreatedKeyboard — дії після створення. Якщо created і pair задані, перший крок — рівень з іншого боку ціни.
+// AlertCreatedKeyboard — дії після створення. ids — щойно поставлені алерти, які можна скасувати. Якщо created і pair задані, перший крок — рівень з іншого боку ціни.
 // offerDigest додає згоду на ціни щоранку; синьою вона стає, коли іншого кроку немає.
 func AlertCreatedKeyboard(lang, coin string, ids []int64, created, pair float64, offerDigest bool) *Keyboard {
 	var rows [][]Button
@@ -314,8 +333,11 @@ func AlertCreatedKeyboard(lang, coin string, ids []int64, created, pair float64,
 	case offerDigest:
 		rows = append(rows, buttonRow(primary(digestButton(lang, "btn_accept", DigestAcceptCallback))))
 	}
-	rows = append(rows, buttonRow(newButton(AlertText(lang, "btn_cancel"), AlertUndoCallback(coin, ids)), alertListButton(lang)))
-	return newKeyboard(rows...)
+	last := buttonRow(alertListButton(lang))
+	if len(ids) > 0 {
+		last = buttonRow(newButton(AlertText(lang, "btn_cancel"), AlertUndoCallback(coin, ids)), alertListButton(lang))
+	}
+	return newKeyboard(append(rows, last)...)
 }
 
 // AlertTriggeredKeyboard — продовження після спрацювання: той самий рух далі або розворот.

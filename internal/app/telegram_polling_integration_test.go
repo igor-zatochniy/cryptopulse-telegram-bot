@@ -132,8 +132,7 @@ func TestIntegrationPollingDoesNotConfirmAnUpdateThatWasNotSaved(t *testing.T) {
 		pollingMessage(602, "private", "/start"),
 	}}
 	a := newPollingApp(t, telegram)
-	broken := *a
-	broken.db = setupIntegrationDB(t)
+	broken := newIntegrationApp(t, setupIntegrationDB(t), a.bot)
 	if err := broken.db.Close(); err != nil {
 		t.Fatal(err)
 	}

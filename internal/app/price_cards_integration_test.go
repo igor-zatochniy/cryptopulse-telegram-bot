@@ -145,7 +145,7 @@ func TestIntegrationCardFollowsTheWholeAlertFlow(t *testing.T) {
 	tapPhotoForTest(t, a, 5, 900, "alerts_undo_BTC_1")
 	step("undo", "editMessageMedia", "Скасовано", "alerts_set_BTC_65388_59160", true)
 	tapPhotoForTest(t, a, 6, 900, "alerts_unknown")
-	step("hint under the card", "editMessageCaption", "Формат", "alerts_coin_BTC", false)
+	step("hint under the card", "editMessageCaption", "Не зрозумів рівень", "alerts_coin_BTC", false)
 
 	// Текстове повідомлення, наприклад від попередньої версії, отримує картку на своєму місці.
 	tapButtonForTest(t, a, 7, 900, "alerts_home")

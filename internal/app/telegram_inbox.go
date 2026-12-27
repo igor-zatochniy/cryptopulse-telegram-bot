@@ -40,10 +40,10 @@ func telegramUpdateChatID(update tgbotapi.Update) (int64, bool) {
 
 // telegramUpdateNeedsProcessing має охоплювати всі updates, які обробляє processTelegramUpdateWithDB.
 func telegramUpdateNeedsProcessing(update tgbotapi.Update) bool {
-	if update.CallbackQuery != nil {
+	if update.CallbackQuery != nil || isPrivateEdit(update.EditedMessage) {
 		return true
 	}
-	return update.Message != nil && (update.Message.IsCommand() || update.Message.MigrateToChatID != 0 || isPrivateText(update.Message))
+	return update.Message != nil && (update.Message.IsCommand() || update.Message.MigrateToChatID != 0 || isPrivateMessage(update.Message))
 }
 
 func telegramShardIndex(chatID int64, shardCount int) int {
@@ -371,6 +371,7 @@ func (a *App) applyTelegramUpdateJob(ctx context.Context, job TelegramUpdateJob)
 		appmetrics.WebhookUpdatesTotal.WithLabelValues("failed_invalid_payload").Inc()
 		return nil
 	}
+	update = withEditedMessage(update)
 
 	lockCtx, lockCancel := context.WithTimeout(ctx, 10*time.Second)
 	lockConn, lockKey, err := a.acquireTelegramChatAdvisoryLock(lockCtx, job.ChatID)

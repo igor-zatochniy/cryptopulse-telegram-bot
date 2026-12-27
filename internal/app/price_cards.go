@@ -95,10 +95,10 @@ func (a *App) startCard(lang string, levels apptelegram.AlertRange, caption stri
 	return a.newCard(card, caption)
 }
 
-func (a *App) levelsCard(lang, symbol string, price float64, ranges []apptelegram.AlertRange, now time.Time) *messageCard {
+func (a *App) levelsCard(lang, symbol string, price float64, ranges []apptelegram.AlertRange, caption string, now time.Time) *messageCard {
 	card := a.baseCard(cards.Levels, lang, symbol, price, now)
 	card.Ranges = ranges
-	return a.newCard(card, "")
+	return a.newCard(card, caption)
 }
 
 func (a *App) watchingCard(lang, symbol string, price float64, alerts []priceAlert, now time.Time) *messageCard {
