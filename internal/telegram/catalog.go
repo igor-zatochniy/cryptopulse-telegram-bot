@@ -95,6 +95,15 @@ func AllowedLanguage(language string) bool {
 	return allowedLanguages[language]
 }
 
+// LanguageOf переводить мову застосунку Telegram ("uk", "en-US") у мову бота. Для решти мов — українська, як у меню й профілі.
+func LanguageOf(telegramCode string) string {
+	base, _, _ := strings.Cut(strings.ToLower(telegramCode), "-")
+	if base == "en" || base == "ru" {
+		return base
+	}
+	return "ua"
+}
+
 // Text повертає переклад або український fallback.
 func Text(language, key string) string {
 	if languageMessages, ok := messages[language]; ok {

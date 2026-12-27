@@ -64,7 +64,15 @@ func (a *App) handleSettingsCallback(ctx context.Context, db databaseExecutor, q
 	return nil
 }
 
-// saveChatSetting змінює одну колонку. Чат, який ще не вмикав розсилку, отримує рядок із вимкненою розсилкою.
+// ensureChatSettings створює для чату рядок із вимкненою розсилкою; наявний не змінює.
+func ensureChatSettings(ctx context.Context, db databaseExecutor, chatID int64, lang string) error {
+	_, err := db.ExecContext(ctx, `INSERT INTO subscribers (chat_id, interval_minutes, last_sent, language_code, is_subscribed, digest_minute)
+		VALUES ($1, $3, NOW(), $2, FALSE, $4) ON CONFLICT (chat_id) DO NOTHING`,
+		chatID, lang, digestIntervalMinutes, apptelegram.DefaultDigestMinute)
+	return err
+}
+
+// saveChatSetting змінює одну колонку.
 func (a *App) saveChatSetting(ctx context.Context, db databaseExecutor, chatID int64, lang, column string, value any) error {
 	var query string
 	switch column {
@@ -75,9 +83,7 @@ func (a *App) saveChatSetting(ctx context.Context, db databaseExecutor, chatID i
 	default:
 		return fmt.Errorf("unknown chat setting %q", column)
 	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO subscribers (chat_id, interval_minutes, last_sent, language_code, is_subscribed, digest_minute)
-		VALUES ($1, $3, NOW(), $2, FALSE, $4) ON CONFLICT (chat_id) DO NOTHING`,
-		chatID, lang, digestIntervalMinutes, apptelegram.DefaultDigestMinute); err != nil {
+	if err := ensureChatSettings(ctx, db, chatID, lang); err != nil {
 		return err
 	}
 	_, err := db.ExecContext(ctx, query, chatID, value)

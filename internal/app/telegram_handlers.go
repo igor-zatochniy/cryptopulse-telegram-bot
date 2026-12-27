@@ -193,7 +193,11 @@ func (a *App) processTelegramUpdateWithDB(
 	case "alerts", "allerts":
 		return a.handlePriceAlertCommand(ctx, db, update, lang)
 	case "start":
-		reply, err := a.startCommandScreen(ctx, db, chatID, lang, update.Message.CommandArguments())
+		own := lang
+		if update.Message.From != nil {
+			own = apptelegram.LanguageOf(update.Message.From.LanguageCode)
+		}
+		reply, err := a.startCommandScreen(ctx, db, chatID, lang, own, update.Message.CommandArguments())
 		if err != nil {
 			return err
 		}

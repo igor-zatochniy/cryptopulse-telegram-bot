@@ -44,3 +44,13 @@ func TestIsRejectedRequest(t *testing.T) {
 		}
 	}
 }
+
+func TestLanguageOfTelegramApp(t *testing.T) {
+	for code, want := range map[string]string{
+		"uk": "ua", "en": "en", "en-GB": "en", "EN": "en", "ru": "ru", "ru-RU": "ru", "de": "ua", "pt-br": "ua", "": "ua", "eng": "ua",
+	} {
+		if got := LanguageOf(code); got != want {
+			t.Errorf("LanguageOf(%q) = %q, want %q", code, got, want)
+		}
+	}
+}

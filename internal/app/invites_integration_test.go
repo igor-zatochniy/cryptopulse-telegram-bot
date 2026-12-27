@@ -11,6 +11,8 @@ import (
 	"time"
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
+
+	apptelegram "github.com/igor-zatochniy/cryptopulse-telegram-bot/internal/telegram"
 )
 
 func newInviteApp(t *testing.T) (*App, *sql.DB, *photoTelegram) {
@@ -241,4 +243,64 @@ func TestIntegrationInviteInGroupExplainsWhereItWorks(t *testing.T) {
 		t.Fatalf("group invite: %+v", calls)
 	}
 	assertSQLCount(t, db, 0, `SELECT COUNT(*) FROM invite_links`)
+}
+
+func TestIntegrationFirstStartUsesTelegramLanguage(t *testing.T) {
+	a, db, telegram := newInviteApp(t)
+	id := 0
+	start := func(chatID int64, languageCode, text string) string {
+		t.Helper()
+		id++
+		update := commandUpdateWithID(id, chatID, "/start")
+		update.Message.Text = text
+		update.Message.From = &tgbotapi.User{ID: 1, LanguageCode: languageCode}
+		processOrderedUpdateForTest(t, a, update)
+		deliverAllRepliesForTest(t, a)
+		calls := telegram.take()
+		if len(calls) != 1 {
+			t.Fatalf("/start in %d: %+v", chatID, calls)
+		}
+		return calls[0].text
+	}
+	const ua, en, ru = "Написати, коли BTC зрушить на 5%?", "Want a message when BTC moves by 5%?", "Написать, когда BTC сдвинется на 5%?"
+
+	// Той, хто користувався ботом до цього, і той, хто вже вибрав мову, лишаються зі своєю.
+	if _, err := db.Exec(`INSERT INTO chat_sources (chat_id) VALUES (20)`); err != nil {
+		t.Fatal(err)
+	}
+	insertSubscriber(t, db, 21, false, 60, "ru", time.Now())
+	for _, tc := range []struct {
+		name, code string
+		chatID     int64
+		want       string
+		rows       int
+	}{
+		{"English", "en-US", 10, en, 1},
+		{"Russian", "ru", 11, ru, 1},
+		{"Ukrainian", "uk", 12, ua, 0},
+		{"another language", "de", 13, ua, 0},
+		{"unknown language", "", 14, ua, 0},
+		{"known person", "en", 20, ua, 0},
+		{"language is already chosen", "en", 21, ru, 1},
+		{"group", "en", -30, ua, 0},
+		{"the phone language has changed", "ru", 10, en, 1},
+	} {
+		if got := start(tc.chatID, tc.code, "/start"); !strings.Contains(got, tc.want) {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+		assertSQLCount(t, db, tc.rows, `SELECT COUNT(*) FROM subscribers WHERE chat_id = $1 AND NOT is_subscribed`, tc.chatID)
+	}
+
+	// Запрошення, кнопки й повідомлення тому, хто запросив, — тією ж мовою, а алерт пам'ятає її до спрацювання.
+	code := inviteCodeForTest(t, a, telegram, 100, 10)
+	id = 100
+	if got := start(15, "en", "/start "+code); !strings.HasPrefix(got, "*") || !strings.Contains(got, en) || strings.Contains(got, "місць") {
+		t.Errorf("gifted: %q", got)
+	}
+	tapButtonForTest(t, a, 200, 15, "alerts_both_BTC_65388_59160")
+	for chatID, want := range map[int64]string{15: apptelegram.DigestText("en", "offer"), 10: apptelegram.InviteText("en", "earned")} {
+		assertSQLCount(t, db, 1, `SELECT COUNT(*) FROM telegram_replies WHERE source_update_id = 200 AND chat_id = $1
+			AND strpos(message_text, $2) > 0`, chatID, want)
+	}
+	assertSQLCount(t, db, 2, `SELECT COUNT(*) FROM price_alerts WHERE chat_id = 15 AND language_code = 'en'`)
 }

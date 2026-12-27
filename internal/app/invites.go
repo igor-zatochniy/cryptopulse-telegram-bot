@@ -53,6 +53,7 @@ func loadInviteStats(ctx context.Context, db databaseExecutor, chatID int64) (in
 
 // startOrigin — що дало посилання, за яким людина відкрила бота.
 type startOrigin struct {
+	first   bool // людина відкрила бота вперше
 	gifted  bool // новачок за запрошенням: місця вже додано
 	tooLate bool // запрошення відкрив той, хто вже користується ботом
 }
@@ -79,7 +80,7 @@ func (a *App) recordStart(ctx context.Context, db databaseExecutor, chatID int64
 		return startOrigin{}, err
 	}
 	inserted, err := result.RowsAffected()
-	return startOrigin{gifted: inserted > 0 && invitedBy.Valid, tooLate: inserted == 0 && source == sourceFriend}, err
+	return startOrigin{first: inserted > 0, gifted: inserted > 0 && invitedBy.Valid, tooLate: inserted == 0 && source == sourceFriend}, err
 }
 
 // noteFirstAlert завершує запрошення: друг поставив перший алерт, тому місця отримує й той, хто запросив.
@@ -166,10 +167,17 @@ func (a *App) inviteScreen(ctx context.Context, db databaseExecutor, chatID int6
 }
 
 // startCommandScreen — перший екран. Мітка на кшталт site_eth одразу відкриває рівні цієї монети.
-func (a *App) startCommandScreen(ctx context.Context, db databaseExecutor, chatID int64, lang, payload string) (screen, error) {
+// Новій людині бот відповідає мовою її Telegram (own) і запам'ятовує цю мову: алерти приходять пізніше, без запиту.
+func (a *App) startCommandScreen(ctx context.Context, db databaseExecutor, chatID int64, lang, own, payload string) (screen, error) {
 	origin, err := a.recordStart(ctx, db, chatID, payload)
 	if err != nil {
 		return screen{}, err
+	}
+	if origin.first && own != lang {
+		if err := ensureChatSettings(ctx, db, chatID, own); err != nil {
+			return screen{}, err
+		}
+		lang = a.getLangWithDB(ctx, db, chatID) // Мову, вибрану раніше, це не змінює.
 	}
 	now := time.Now().UTC()
 	if !a.priceAlertsEnabled {
