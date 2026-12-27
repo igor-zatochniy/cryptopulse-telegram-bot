@@ -115,6 +115,15 @@ func Run(ctx context.Context, cfg config.Config) error {
 		go application.alertWorker(workerCtx, &runtimeWG)
 	}
 
+	if cfg.TelegramPolling {
+		startTracked(&runtimeWG, func() {
+			application.startTelegramPolling(runCtx)
+		})
+		startTracked(&runtimeWG, func() {
+			application.startScheduler(runCtx)
+		})
+	}
+
 	server := httpserver.New(cfg.Port, application.Handler())
 	serverErr := make(chan error, 1)
 	startTracked(&runtimeWG, func() {

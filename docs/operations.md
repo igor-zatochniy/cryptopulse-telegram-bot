@@ -226,6 +226,26 @@ sudo -u postgres psql -d <temporary_database_name> -c "SELECT COUNT(*) FROM mark
 sudo -u postgres dropdb <temporary_database_name>
 ```
 
+## Сервер Hetzner
+
+Файли лежать у `deploy/hetzner`. Перший запуск:
+
+```bash
+git clone https://github.com/igor-zatochniy/cryptopulse-telegram-bot /opt/cryptopulse/repo
+/opt/cryptopulse/repo/deploy/hetzner/install.sh
+```
+
+`install.sh` можна запускати повторно. Він не змінює робочого бота, PostgreSQL і чужі контейнери, а готує:
+
+- `cryptopulse-backup.timer`: копія робочої бази кожні шість годин у `/var/backups/cryptopulse/auto_*.dump`, зберігається 14 днів. Копії, зроблені вручну, не видаляються. Останній результат: `systemctl status cryptopulse-backup`.
+- тестовий стек `cryptopulse-test`: окремий бот з окремою порожньою базою, без відкритих портів.
+
+Тестовий стек запускає команда `cryptopulse-test-token`. Вона просить токен тестового бота, перевіряє його в Telegram і відмовляється від токена робочого бота. Токен зберігається лише в `/opt/cryptopulse/test.env`.
+
+`update.sh test` збирає останній коміт `main`, але тільки якщо всі перевірки GitHub зелені. Коли нова версія не стартує, повертається попередня.
+
+Без webhook бот працює в режимі `TELEGRAM_POLLING=true`: сам забирає повідомлення і щохвилини створює заплановані повідомлення. Одночасно в цьому режимі має працювати лише один екземпляр з одним токеном.
+
 ## Health Checks
 
 Liveness:

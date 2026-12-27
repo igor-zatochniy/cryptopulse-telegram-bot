@@ -122,3 +122,18 @@ func TestPriceAlertsRequireExplicitEnablement(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadKeepsTheWebhookUnlessPollingIsRequested(t *testing.T) {
+	setRequiredEnvironment(t)
+	for value, want := range map[string]bool{"": false, "false": false, "true": true} {
+		t.Setenv("TELEGRAM_POLLING", value)
+		cfg, err := Load()
+		if err != nil || cfg.TelegramPolling != want {
+			t.Errorf("TELEGRAM_POLLING=%q: polling = %v, error = %v", value, cfg.TelegramPolling, err)
+		}
+	}
+	t.Setenv("TELEGRAM_POLLING", "yes please")
+	if _, err := Load(); err == nil {
+		t.Error("expected an error for a value that is not a boolean")
+	}
+}

@@ -1,0 +1,9 @@
+[Unit]
+Description=CryptoPulse PostgreSQL backup every six hours
+
+[Timer]
+OnCalendar=*-*-* 00/6:17:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

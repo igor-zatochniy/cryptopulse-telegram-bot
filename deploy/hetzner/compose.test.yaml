@@ -1,0 +1,43 @@
+# Тестовий бот: окремий токен, окрема порожня база, жодних відкритих портів.
+name: cryptopulse-test
+
+services:
+  bot:
+    image: cryptopulse-telegram-bot:test
+    restart: unless-stopped
+    env_file: /opt/cryptopulse/test.env
+    depends_on:
+      db:
+        condition: service_healthy
+    mem_limit: 512m
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 45s
+    healthcheck:
+      test: ["CMD", "/bot", "healthcheck"]
+      interval: 10s
+      timeout: 5s
+      start_period: 60s
+      start_interval: 1s
+    logging: &logging
+      driver: json-file
+      options: { max-size: 10m, max-file: "3" }
+
+  db:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    env_file: /opt/cryptopulse/test-db.env
+    mem_limit: 256m
+    volumes:
+      - db:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "cryptopulse", "-d", "cryptopulse"]
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      start_interval: 1s
+    logging: *logging
+
+volumes:
+  db:

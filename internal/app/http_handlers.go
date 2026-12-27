@@ -211,51 +211,56 @@ func releaseCronAdvisoryLock(ctx context.Context, conn *sql.Conn) {
 }
 
 func (a *App) handleCron(w http.ResponseWriter, r *http.Request) {
-	lockConn, acquired, err := a.acquireCronAdvisoryLock(r.Context())
+	slog.Info("valid cron trigger received, creating durable notification jobs")
+	createdJobs, acquired, err := a.runCron(r.Context())
+	switch {
+	case err != nil && createdJobs == 0:
+		w.WriteHeader(http.StatusInternalServerError)
+	case !acquired:
+		w.WriteHeader(http.StatusConflict)
+		_, _ = w.Write([]byte("Cron execution already in progress"))
+	case createdJobs == 0:
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("No notification jobs created"))
+	default:
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = w.Write([]byte("Cron batch accepted"))
+	}
+}
+
+// runCron створює заплановані повідомлення. Його викликає POST /cron або startScheduler.
+func (a *App) runCron(ctx context.Context) (int, bool, error) {
+	lockConn, acquired, err := a.acquireCronAdvisoryLock(ctx)
 	if err != nil {
 		appmetrics.CronRunsTotal.WithLabelValues("lock_error").Inc()
 		slog.Error("failed to acquire cron advisory lock", "error", err)
-		w.WriteHeader(http.StatusInternalServerError)
-		return
+		return 0, false, err
 	}
 	if !acquired {
 		appmetrics.CronRunsTotal.WithLabelValues("conflict").Inc()
-		slog.Warn(
-			"prevented overlapping cron job execution across replicas, request discarded",
-			"remote_ip",
-			r.RemoteAddr,
-		)
-		w.WriteHeader(http.StatusConflict)
-		_, _ = w.Write([]byte("Cron execution already in progress"))
-		return
+		slog.Warn("prevented overlapping cron job execution across replicas, run discarded")
+		return 0, false, nil
 	}
-	defer releaseCronAdvisoryLock(r.Context(), lockConn)
-
-	slog.Info("valid cron trigger received, creating durable notification jobs")
-	ctx := r.Context()
+	defer releaseCronAdvisoryLock(ctx, lockConn)
 
 	createdJobs, err := a.createDueNotificationJobs(ctx)
 	if err != nil {
 		appmetrics.CronRunsTotal.WithLabelValues("create_jobs_error").Inc()
 		slog.Error("failed to create durable notification jobs", "created", createdJobs, "error", err)
 		if createdJobs == 0 {
-			w.WriteHeader(http.StatusInternalServerError)
-			return
+			return 0, true, err
 		}
 	}
-
 	if createdJobs == 0 {
 		appmetrics.CronRunsTotal.WithLabelValues("no_jobs").Inc()
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("No notification jobs created"))
-		return
+		return 0, true, nil
 	}
 
 	appmetrics.CronClaimedSubscribersTotal.Add(float64(createdJobs))
 	appmetrics.CronRunsTotal.WithLabelValues("accepted").Inc()
 	slog.Info("cron batch accepted and durably stored", "jobs", createdJobs)
-	w.WriteHeader(http.StatusAccepted)
-	_, _ = w.Write([]byte("Cron batch accepted"))
+	notify(a.alertSignal)
+	return createdJobs, true, nil
 }
 
 func (a *App) metricsAuthMiddleware(next http.HandlerFunc) http.HandlerFunc {
@@ -286,42 +291,48 @@ func (a *App) handleWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var update tgbotapi.Update
-	if err := json.Unmarshal(payload, &update); err != nil {
-		appmetrics.WebhookUpdatesTotal.WithLabelValues("bad_request").Inc()
-		w.WriteHeader(http.StatusBadRequest)
+	if err := a.acceptTelegramUpdate(r.Context(), payload); err != nil {
+		if errors.Is(err, errMalformedTelegramUpdate) {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.WriteHeader(http.StatusInternalServerError)
 		return
 	}
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte("OK"))
+}
 
-	if update.UpdateID == 0 {
+var errMalformedTelegramUpdate = errors.New("malformed telegram update")
+
+// acceptTelegramUpdate зберігає update з webhook або getUpdates. Без помилки update вважається прийнятим.
+func (a *App) acceptTelegramUpdate(ctx context.Context, payload []byte) error {
+	var update tgbotapi.Update
+	if err := json.Unmarshal(payload, &update); err != nil || update.UpdateID == 0 {
 		appmetrics.WebhookUpdatesTotal.WithLabelValues("bad_request").Inc()
-		w.WriteHeader(http.StatusBadRequest)
-		return
+		return errMalformedTelegramUpdate
 	}
 
 	if !telegramUpdateNeedsProcessing(update) {
 		// На повідомлення в групах бот не реагує, тому їхній текст не зберігаємо.
 		appmetrics.WebhookUpdatesTotal.WithLabelValues("ignored").Inc()
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("OK"))
-		return
+		return nil
 	}
 
 	if isPrivateText(update.Message) {
+		var err error
 		if payload, err = storedTextUpdate(update); err != nil {
 			appmetrics.WebhookUpdatesTotal.WithLabelValues("persist_error").Inc()
 			slog.Error("failed to encode text request", "update_id", update.UpdateID, "error", err)
-			w.WriteHeader(http.StatusInternalServerError)
-			return
+			return err
 		}
 	}
 
-	inserted, err := a.saveTelegramUpdate(r.Context(), update, payload)
+	inserted, err := a.saveTelegramUpdate(ctx, update, payload)
 	if err != nil {
 		appmetrics.WebhookUpdatesTotal.WithLabelValues("persist_error").Inc()
 		slog.Error("failed to persist telegram update", "update_id", update.UpdateID, "error", err)
-		w.WriteHeader(http.StatusInternalServerError)
-		return
+		return err
 	}
 
 	if inserted {
@@ -329,6 +340,5 @@ func (a *App) handleWebhook(w http.ResponseWriter, r *http.Request) {
 	} else {
 		appmetrics.WebhookUpdatesTotal.WithLabelValues("duplicate").Inc()
 	}
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte("OK"))
+	return nil
 }

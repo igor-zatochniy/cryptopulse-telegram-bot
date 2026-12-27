@@ -24,6 +24,8 @@ type Config struct {
 	TelegramUpdateWorkers int
 	PriceAlertsEnabled    bool
 	PriceCardsEnabled     bool
+	// TelegramPolling: процес сам забирає updates через getUpdates і веде розклад, тому webhook, /cron і публічна адреса не потрібні.
+	TelegramPolling bool
 	// OwnerChatID — особистий чат, якому доступний звіт /stats; 0 вимикає звіт.
 	OwnerChatID int64
 }
@@ -54,6 +56,10 @@ func Load() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	polling, err := optionalBool("TELEGRAM_POLLING", false)
+	if err != nil {
+		return Config{}, err
+	}
 	ownerChatID, err := optionalChatID("OWNER_CHAT_ID")
 	if err != nil {
 		return Config{}, err
@@ -68,6 +74,7 @@ func Load() (Config, error) {
 		TelegramUpdateWorkers: updateWorkers,
 		PriceAlertsEnabled:    alertsEnabled,
 		PriceCardsEnabled:     cardsEnabled,
+		TelegramPolling:       polling,
 		OwnerChatID:           ownerChatID,
 	}
 
