@@ -37,10 +37,11 @@ func (p *path) polygon(points ...point) {
 
 // circle обходить коло в тому самому напрямку, що й відрізки stroke; hole — у протилежному, щоб вирізати отвір.
 func (p *path) circle(center point, radius float64, hole bool) {
-	const steps = 40
+	// Відхилення хорди від кола — менше ніж 0,1 пікселя, тому кутів не видно на колі будь-якого розміру.
+	steps := max(12, int(math.Ceil(math.Pi*math.Sqrt(5*radius))))
 	ring := make([]point, steps)
 	for i := range ring {
-		angle := 2 * math.Pi * float64(i) / steps
+		angle := 2 * math.Pi * float64(i) / float64(steps)
 		if !hole {
 			angle = -angle
 		}
@@ -73,7 +74,13 @@ func (p *path) stroke(points []point, width float64) {
 func (p *path) bounds() image.Rectangle {
 	minX, minY, maxX, maxY := math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)
 	for _, op := range p.ops {
-		count := map[byte]int{'M': 1, 'L': 1, 'Q': 2, 'C': 3}[op.kind]
+		count := 1
+		switch op.kind {
+		case 'Q':
+			count = 2
+		case 'C':
+			count = 3
+		}
 		for _, a := range op.args[:count] {
 			minX, maxX = min(minX, a.x), max(maxX, a.x)
 			minY, maxY = min(minY, a.y), max(maxY, a.y)
@@ -141,18 +148,74 @@ func (c *canvas) fill(shape path, ink color.NRGBA) {
 	draw.DrawMask(c.pixels, visible, image.NewUniform(ink), image.Point{}, mask, visible.Min, draw.Over)
 }
 
+// glowScale — у скільки разів менша маска свічення: у розмитій формі дрібних деталей немає, а роботи менше в 16 разів.
+const glowScale = 4
+
 // glow малює розмиту копію контуру: стандартне відхилення sigma задано в одиницях макета.
 func (c *canvas) glow(shape path, sigma float64, ink color.NRGBA) {
-	margin := int(math.Ceil(sigma * scale * 3))
-	area := shape.bounds().Inset(-margin)
-	if area.Intersect(c.clip).Empty() {
+	small := path{ops: make([]pathOp, len(shape.ops))}
+	for i, op := range shape.ops {
+		for j, a := range op.args {
+			op.args[j] = point{a.x / glowScale, a.y / glowScale}
+		}
+		small.ops[i] = op
+	}
+	sigma = sigma * scale / glowScale
+	area := small.bounds().Inset(-int(math.Ceil(sigma*3)) - 1)
+	target := image.Rectangle{Min: area.Min.Mul(glowScale), Max: area.Max.Mul(glowScale)}.Intersect(c.clip)
+	if target.Empty() {
 		return
 	}
 	mask := image.NewAlpha(area)
-	shape.rasterize(area).Draw(mask, area, image.Opaque, image.Point{})
-	blur(mask, sigma*scale)
-	target := area.Intersect(c.clip)
-	draw.DrawMask(c.pixels, target, image.NewUniform(ink), image.Point{}, mask, target.Min, draw.Over)
+	small.rasterize(area).Draw(mask, area, image.Opaque, image.Point{})
+	blur(mask, sigma)
+	c.blendEnlarged(mask, target, ink)
+}
+
+// blendEnlarged накладає колір через збільшену в glowScale разів маску, згладжуючи її між сусідніми точками.
+func (c *canvas) blendEnlarged(mask *image.Alpha, target image.Rectangle, ink color.NRGBA) {
+	const unit = 2 * glowScale
+	width, height := mask.Rect.Dx(), mask.Rect.Dy()
+	// position дає номер точки маски зліва та частку правої, у частках unit; точки маски стоять у центрах своїх клітинок.
+	position := func(pixel, origin, count int) (int, int) {
+		offset := 2*(pixel-origin*glowScale) + 1 - glowScale
+		if offset < 0 {
+			return 0, 0
+		}
+		if offset/unit >= count-1 {
+			return count - 2, unit
+		}
+		return offset / unit, offset % unit
+	}
+	ink32 := [3]int{int(ink.R), int(ink.G), int(ink.B)}
+	for y := target.Min.Y; y < target.Max.Y; y++ {
+		top, down := position(y, mask.Rect.Min.Y, height)
+		upper := mask.Pix[top*mask.Stride:][:width]
+		lower := mask.Pix[(top+1)*mask.Stride:][:width]
+		pixels := c.pixels.Pix[c.pixels.PixOffset(target.Min.X, y):]
+		for x := target.Min.X; x < target.Max.X; x++ {
+			left, right := position(x, mask.Rect.Min.X, width)
+			value := (int(upper[left])*(unit-right)+int(upper[left+1])*right)*(unit-down) +
+				(int(lower[left])*(unit-right)+int(lower[left+1])*right)*down
+			if value == 0 {
+				continue
+			}
+			opacity := value * int(ink.A)
+			const full = 255 * 255 * unit * unit
+			pixel := pixels[4*(x-target.Min.X):][:3]
+			for i, channel := range ink32 {
+				old := int(pixel[i])
+				pixel[i] = uint8(old + ((channel-old)*opacity+sign(channel-old)*full/2)/full)
+			}
+		}
+	}
+}
+
+func sign(value int) int {
+	if value < 0 {
+		return -1
+	}
+	return 1
 }
 
 // blur наближає розмиття Гауса трьома проходами середнього по вікну; час не залежить від радіуса.

@@ -183,9 +183,13 @@ func (a *App) fetchDayOpen(ctx context.Context, symbol string) (float64, error) 
 func (a *App) fetchAndCachePrices(ctx context.Context) {
 	defer func() {
 		// Уже зафіксовані перетини обробляємо навіть без нових цін або після вимкнення створення alerts.
-		if _, err := a.processPriceAlertCrossings(ctx); err != nil && ctx.Err() == nil {
+		triggered, err := a.processPriceAlertCrossings(ctx)
+		if err != nil && ctx.Err() == nil {
 			appmetrics.DBOperationsTotal.WithLabelValues("evaluate_price_alerts", "error").Inc()
 			slog.Error("failed to process price alert crossings", "error", err)
+		}
+		if triggered > 0 {
+			notify(a.alertSignal)
 		}
 	}()
 	var observationStartedAt time.Time

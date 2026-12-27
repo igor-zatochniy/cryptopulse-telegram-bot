@@ -69,6 +69,7 @@ func Run(ctx context.Context, cfg config.Config) error {
 		ownerChatID:        cfg.OwnerChatID,
 		updateSignals:      newSignals(cfg.TelegramUpdateWorkers),
 		replySignal:        newSignals(1)[0],
+		alertSignal:        newSignals(1)[0],
 	}
 
 	runCtx, stopRun := context.WithCancel(ctx)

@@ -2,11 +2,9 @@
 package cards
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"image/color"
-	"image/png"
 	"math"
 	"strings"
 
@@ -242,12 +240,11 @@ func (c Card) Render() (encoded []byte, err error) {
 	if p.err != nil {
 		return nil, p.err
 	}
-	var output bytes.Buffer
-	encoder := png.Encoder{CompressionLevel: png.BestSpeed}
-	if err := encoder.Encode(&output, p.pixels); err != nil {
+	data, err := encodePNG(p.pixels)
+	if err != nil {
 		return nil, fmt.Errorf("encode price card: %w", err)
 	}
-	return output.Bytes(), nil
+	return data, nil
 }
 
 // painter запам'ятовує першу помилку тексту, щоб макет читався без перевірки після кожного рядка.

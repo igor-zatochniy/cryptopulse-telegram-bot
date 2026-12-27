@@ -154,6 +154,7 @@ type App struct {
 	// по 2 секунди кожна; саме опитування лишається запасним шляхом.
 	updateSignals []chan struct{}
 	replySignal   chan struct{}
+	alertSignal   chan struct{}
 	producerMu    sync.Mutex
 	producerWG    sync.WaitGroup
 	shuttingDown  bool

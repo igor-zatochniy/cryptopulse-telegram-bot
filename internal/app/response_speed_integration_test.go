@@ -4,6 +4,8 @@ package app
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"sync"
 	"testing"
 	"time"
@@ -48,5 +50,33 @@ func TestIntegrationButtonPressIsAnsweredWithoutWaitingForPolling(t *testing.T) 
 			}
 			time.Sleep(5 * time.Millisecond)
 		}
+	}
+}
+
+func TestIntegrationFiredAlertIsSentWithoutWaitingForPolling(t *testing.T) {
+	a, db, telegram := newCardApp(t)
+	a.alertSignal = newSignals(1)[0]
+	ctx, cancel := context.WithCancel(context.Background())
+	var running sync.WaitGroup
+	for range workers.NotificationWorkerCount {
+		running.Add(1)
+		go a.alertWorker(ctx, &running)
+	}
+	t.Cleanup(func() {
+		cancel()
+		running.Wait()
+	})
+	time.Sleep(300 * time.Millisecond)
+
+	tapButtonForTest(t, a, 1, 5, "alerts_set_BTC_65388_59160")
+	requireSQL(t, db, `INSERT INTO price_alert_crossings (alert_id, price, observed_at) SELECT id, 66000, NOW() FROM price_alerts`)
+	started := time.Now()
+	a.httpClient = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, errors.New("offline") })}
+	a.fetchAndCachePrices(ctx)
+	for len(telegram.take()) == 0 {
+		if time.Since(started) > 1500*time.Millisecond {
+			t.Fatal("alert is not sent in 1.5 s")
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }

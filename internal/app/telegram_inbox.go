@@ -77,9 +77,40 @@ func (a *App) saveTelegramUpdate(ctx context.Context, update tgbotapi.Update, pa
 	}
 	shardID := telegramShardIndex(chatID, workers.TelegramUpdateShardCount)
 
+	inserted, err := a.insertTelegramUpdate(ctx, update, chatID, shardID, payload)
+	if err != nil {
+		appmetrics.DBOperationsTotal.WithLabelValues("save_telegram_update", "error").Inc()
+		return false, err
+	}
+	appmetrics.DBOperationsTotal.WithLabelValues("save_telegram_update", "success").Inc()
+	if count := len(a.updateSignals); inserted && count > 0 {
+		notify(a.updateSignals[shardID%count])
+	}
+	return inserted, nil
+}
+
+func (a *App) insertTelegramUpdate(ctx context.Context, update tgbotapi.Update, chatID int64, shardID int, payload []byte) (bool, error) {
 	dbCtx, dbCancel := context.WithTimeout(ctx, 5*time.Second)
 	defer dbCancel()
 
+	// Звичайний випадок — один запит: кожне звернення до БД іде через мережу, а людина чекає.
+	var saved bool
+	if err := a.db.QueryRowContext(dbCtx, `WITH saved AS (
+			INSERT INTO telegram_updates (update_id, chat_id, shard_id, stream_epoch, payload, status, next_attempt_at)
+			SELECT $1, $2, $3, epoch, $4::jsonb, 'pending', NOW() FROM telegram_update_stream
+			WHERE singleton AND last_received_at >= clock_timestamp() - INTERVAL '7 days'
+			ON CONFLICT (update_id) DO NOTHING
+			RETURNING update_id
+		), touched AS (
+			UPDATE telegram_update_stream SET last_received_at = clock_timestamp()
+			WHERE singleton AND last_received_at < clock_timestamp() - INTERVAL '1 hour' AND EXISTS (SELECT 1 FROM saved)
+		)
+		SELECT EXISTS (SELECT 1 FROM saved)`,
+		int64(update.UpdateID), chatID, shardID, string(payload)).Scan(&saved); err != nil || saved {
+		return saved, err
+	}
+
+	// Повтор від Telegram або перший update після тижня тиші.
 	tx, err := a.db.BeginTx(dbCtx, nil)
 	if err != nil {
 		return false, err
@@ -119,13 +150,11 @@ func (a *App) saveTelegramUpdate(ctx context.Context, update tgbotapi.Update, pa
 		epoch,
 	)
 	if err != nil {
-		appmetrics.DBOperationsTotal.WithLabelValues("save_telegram_update", "error").Inc()
 		return false, err
 	}
 
 	inserted, err := result.RowsAffected()
 	if err != nil {
-		appmetrics.DBOperationsTotal.WithLabelValues("save_telegram_update", "error").Inc()
 		return false, err
 	}
 
@@ -137,14 +166,7 @@ func (a *App) saveTelegramUpdate(ctx context.Context, update tgbotapi.Update, pa
 			return false, err
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return false, err
-	}
-	appmetrics.DBOperationsTotal.WithLabelValues("save_telegram_update", "success").Inc()
-	if count := len(a.updateSignals); inserted > 0 && count > 0 {
-		notify(a.updateSignals[shardID%count])
-	}
-	return inserted > 0, nil
+	return inserted > 0, tx.Commit()
 }
 
 func (a *App) claimPendingTelegramUpdateForWorker(
@@ -163,17 +185,8 @@ func (a *App) claimPendingTelegramUpdateForWorker(
 	dbCtx, dbCancel := context.WithTimeout(ctx, 5*time.Second)
 	defer dbCancel()
 
-	tx, err := a.db.BeginTx(dbCtx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
-	if err != nil {
-		appmetrics.DBOperationsTotal.WithLabelValues("claim_telegram_update", "error").Inc()
-		return nil, err
-	}
-	defer func() {
-		_ = tx.Rollback()
-	}()
-
 	var job TelegramUpdateJob
-	err = tx.QueryRowContext(dbCtx, `WITH next_update AS (
+	err := a.db.QueryRowContext(dbCtx, `WITH next_update AS (
 		SELECT tu.update_id
 		FROM telegram_updates AS tu
 		WHERE tu.shard_id = ANY($1::integer[])
@@ -218,11 +231,6 @@ func (a *App) claimPendingTelegramUpdateForWorker(
 		return nil, nil
 	}
 	if err != nil {
-		appmetrics.DBOperationsTotal.WithLabelValues("claim_telegram_update", "error").Inc()
-		return nil, err
-	}
-
-	if err := tx.Commit(); err != nil {
 		appmetrics.DBOperationsTotal.WithLabelValues("claim_telegram_update", "error").Inc()
 		return nil, err
 	}
@@ -287,8 +295,6 @@ func (a *App) updateWorkerPartition(
 
 		if job != nil {
 			a.processTelegramUpdateJob(ctx, *job)
-			// Лише тепер блокування чату знято, тому відповідь можна забрати з черги.
-			notify(a.replySignal)
 			continue
 		}
 
@@ -348,14 +354,22 @@ func releaseTelegramChatAdvisoryLock(ctx context.Context, conn *sql.Conn, lockKe
 	}
 }
 
+// processTelegramUpdateJob виконує команду. Новий екран і підтвердження кнопки йдуть одночасно:
+// блокування чату вже знято, тому екран не чекає ще одного запиту до Telegram.
 func (a *App) processTelegramUpdateJob(ctx context.Context, job TelegramUpdateJob) {
+	callbacks := a.applyTelegramUpdateJob(ctx, job)
+	notify(a.replySignal)
+	a.flushCallbackAnswers(callbacks)
+}
+
+func (a *App) applyTelegramUpdateJob(ctx context.Context, job TelegramUpdateJob) []telegramCallbackAnswer {
 	var update tgbotapi.Update
 	if err := json.Unmarshal([]byte(job.Payload), &update); err != nil {
 		if markErr := a.markTelegramUpdateFailed(ctx, job, err); markErr != nil {
 			slog.Error("failed to persist invalid telegram update", "update_id", job.UpdateID, "error", markErr)
 		}
 		appmetrics.WebhookUpdatesTotal.WithLabelValues("failed_invalid_payload").Inc()
-		return
+		return nil
 	}
 
 	lockCtx, lockCancel := context.WithTimeout(ctx, 10*time.Second)
@@ -363,7 +377,7 @@ func (a *App) processTelegramUpdateJob(ctx context.Context, job TelegramUpdateJo
 	lockCancel()
 	if err != nil {
 		a.markTelegramUpdateProcessingError(ctx, job, fmt.Errorf("acquire telegram chat lock: %w", err))
-		return
+		return nil
 	}
 	defer releaseTelegramChatAdvisoryLock(ctx, lockConn, lockKey)
 
@@ -373,7 +387,7 @@ func (a *App) processTelegramUpdateJob(ctx context.Context, job TelegramUpdateJo
 	tx, err := a.db.BeginTx(processCtx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		a.markTelegramUpdateProcessingError(ctx, job, fmt.Errorf("begin telegram update transaction: %w", err))
-		return
+		return nil
 	}
 	defer func() {
 		_ = tx.Rollback()
@@ -416,7 +430,7 @@ func (a *App) processTelegramUpdateJob(ctx context.Context, job TelegramUpdateJo
 	if processingErr != nil {
 		_ = tx.Rollback()
 		a.markTelegramUpdateProcessingError(ctx, job, processingErr)
-		return
+		return nil
 	}
 
 	if err := a.completeTelegramUpdateTx(processCtx, tx, job, replyCollector.replies); err != nil {
@@ -424,27 +438,27 @@ func (a *App) processTelegramUpdateJob(ctx context.Context, job TelegramUpdateJo
 		if errors.Is(err, errJobOwnershipLost) {
 			slog.Warn("ignored stale telegram update success result", "update_id", job.UpdateID, "attempts", job.Attempts)
 			appmetrics.WebhookUpdatesTotal.WithLabelValues("processed_stale_claim").Inc()
-			return
+			return nil
 		}
 
 		slog.Error("failed to persist processed telegram update", "update_id", job.UpdateID, "error", err)
 		appmetrics.WebhookUpdatesTotal.WithLabelValues("processed_persist_error").Inc()
 		a.markTelegramUpdateProcessingError(ctx, job, err)
-		return
+		return nil
 	}
 	if err := tx.Commit(); err != nil {
 		appmetrics.DBOperationsTotal.WithLabelValues("complete_telegram_update", "error").Inc()
 		slog.Error("failed to commit processed telegram update", "update_id", job.UpdateID, "error", err)
 		a.markTelegramUpdateProcessingError(ctx, job, err)
-		return
+		return nil
 	}
 
 	observeCompletedTelegramUpdate(len(replyCollector.replies))
-	a.flushCallbackAnswers(replyCollector.callbacks)
 	if telegramMutationSetting(update) == "language" {
 		a.syncChatMenus(ctx, job.ChatID)
 	}
 	appmetrics.WebhookUpdatesTotal.WithLabelValues("processed").Inc()
+	return replyCollector.callbacks
 }
 
 func (a *App) markTelegramUpdateProcessingError(

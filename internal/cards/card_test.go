@@ -267,6 +267,23 @@ func TestLabelsAreComplete(t *testing.T) {
 	}
 }
 
+// Свічення малюється зменшеним, тож перевіряємо головне: біля лінії воно яскраве, далі слабшає й зникає.
+func TestGlowFadesAwayFromTheLine(t *testing.T) {
+	c := newCanvas(100, 100, color.NRGBA{A: 0xff})
+	c.glow(strokePath(6, point{20, 50}, point{80, 50}), 5, color.NRGBA{255, 255, 255, 255})
+	previous := 256
+	for _, distance := range []int{0, 5, 10, 15, 25} {
+		level := int(c.pixels.RGBAAt(50*scale, (50-distance)*scale).R)
+		if mirrored := int(c.pixels.RGBAAt(50*scale-1, (50+distance)*scale-1).R); level-mirrored > 6 || mirrored-level > 6 {
+			t.Errorf("glow is shifted at %d: %d above, %d below", distance, level, mirrored)
+		}
+		if level >= previous || (distance == 5 && level < 40) || (distance == 25 && level != 0) {
+			t.Errorf("glow at distance %d is %d, closer it is %d", distance, level, previous)
+		}
+		previous = level
+	}
+}
+
 func BenchmarkRender(b *testing.B) {
 	card := sampleCards()["triggered up"]
 	for b.Loop() {

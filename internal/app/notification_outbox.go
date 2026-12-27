@@ -44,6 +44,7 @@ func (a *App) alertWorker(ctx context.Context, wg *sync.WaitGroup) {
 		}
 
 		select {
+		case <-a.alertSignal:
 		case <-pollTicker.C:
 		case <-ctx.Done():
 			return
