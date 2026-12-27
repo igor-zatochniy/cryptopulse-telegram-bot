@@ -23,9 +23,9 @@ Production-орієнтований Telegram-сервіс на Go. Він від
 
 ![CryptoPulse: картки з ціною BTC, підтвердженням алерта та спрацюванням на зростання й падіння](docs/images/price-cards.png)
 
-![CryptoPulse: запуск бота, актуальні ціни та вибір інтервалу](docs/images/bot-demo-start.png)
+![CryptoPulse: перший екран, вибір рівня та два алерти одним повідомленням](docs/images/bot-demo-start.png)
 
-![CryptoPulse: планове оновлення, вибір мови та відписка](docs/images/bot-demo-alerts.png)
+![CryptoPulse: алерт спрацював, три рівні в одному повідомленні та список алертів](docs/images/bot-demo-alerts.png)
 
 ## Основні команди
 
