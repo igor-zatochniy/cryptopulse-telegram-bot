@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"slices"
 
@@ -10,15 +11,57 @@ import (
 	apptelegram "github.com/igor-zatochniy/cryptopulse-telegram-bot/internal/telegram"
 )
 
+// menuLocales — мови застосунку Telegram, для яких бот задає меню й профіль; порожній код означає решту мов.
+var menuLocales = []struct{ code, lang string }{{"", "ua"}, {"uk", "ua"}, {"en", "en"}, {"ru", "ru"}}
+
+// syncProfile ставить тексти профілю. Спершу читаємо чинні: Telegram обмежує часті зміни.
+func (a *App) syncProfile(ctx context.Context) {
+	if !a.priceAlertsEnabled {
+		return // Тексти обіцяють алерти.
+	}
+	for _, locale := range menuLocales {
+		profile := apptelegram.BotProfile(locale.lang)
+		for _, field := range []struct{ method, name, text string }{
+			{"MyShortDescription", "short_description", profile.About},
+			{"MyDescription", "description", profile.Description},
+		} {
+			if ctx.Err() != nil {
+				return
+			}
+			if err := a.syncProfileText(field.method, field.name, locale.code, field.text); err != nil {
+				slog.Warn("failed to update Telegram bot profile", "field", field.name, "language", locale.code, "error", a.safeTelegramError(err))
+				return
+			}
+		}
+	}
+}
+
+func (a *App) syncProfileText(method, name, language, text string) error {
+	params := tgbotapi.Params{}
+	params.AddNonEmpty("language_code", language)
+	response, err := a.bot.MakeRequest("get"+method, params)
+	if err != nil {
+		return err
+	}
+	var current map[string]string
+	if err := json.Unmarshal(response.Result, &current); err != nil {
+		return err
+	}
+	if current[name] == text {
+		return nil
+	}
+	params[name] = text
+	_, err = a.bot.MakeRequest("set"+method, params)
+	return err
+}
+
 // Оновлюємо лише default scope; власні команди й спеціальні chat scopes не видаляємо.
 func (a *App) syncCommandMenu(ctx context.Context) {
 	if !a.priceAlertsEnabled {
 		return
 	}
 	scope := tgbotapi.NewBotCommandScopeDefault()
-	for _, locale := range []struct{ code, lang string }{
-		{"", "ua"}, {"uk", "ua"}, {"en", "en"}, {"ru", "ru"},
-	} {
+	for _, locale := range menuLocales {
 		if ctx.Err() != nil {
 			return
 		}

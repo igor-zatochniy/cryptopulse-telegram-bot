@@ -81,6 +81,7 @@ func Run(ctx context.Context, cfg config.Config) error {
 	var runtimeWG sync.WaitGroup
 	startTracked(&runtimeWG, func() {
 		application.syncCommandMenu(runCtx)
+		application.syncProfile(runCtx)
 		application.startChatMenuSync(runCtx)
 	})
 	startTracked(&runtimeWG, func() {
