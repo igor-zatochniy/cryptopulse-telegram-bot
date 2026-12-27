@@ -313,6 +313,11 @@ func (a *App) acceptTelegramUpdate(ctx context.Context, payload []byte) error {
 		return errMalformedTelegramUpdate
 	}
 
+	if update.InlineQuery != nil {
+		a.acceptInlineQuery(ctx, update.InlineQuery)
+		appmetrics.WebhookUpdatesTotal.WithLabelValues("inline").Inc()
+		return nil
+	}
 	if !telegramUpdateNeedsProcessing(update) {
 		// На повідомлення в групах бот не реагує, тому їхній текст не зберігаємо.
 		appmetrics.WebhookUpdatesTotal.WithLabelValues("ignored").Inc()

@@ -45,7 +45,7 @@ func (a *App) priceAlertCommandScreen(ctx context.Context, db databaseExecutor, 
 		}
 	}
 	text := strings.Join(args, " ")
-	if _, understood := apptelegram.ParseAlertRequest(text); understood {
+	if _, understood := apptelegram.ParseAlertRequest(text); understood || len(apptelegram.ParseAlertRequests(text)) > 0 {
 		return a.textRequestScreen(ctx, db, updateID, chatID, lang, text)
 	}
 	if known {
@@ -148,6 +148,10 @@ func (a *App) priceAlertCallbackScreen(ctx context.Context, db databaseExecutor,
 		if symbol, ok := alertSymbol(coin); ok && parsed && up > down {
 			levels := []alertLevel{{Target: up, Rising: true}, {Target: down}}
 			return a.createLevelAlertsScreen(ctx, db, updateID, chatID, lang, symbol, levels, 0, 0)
+		}
+	case strings.HasPrefix(data, apptelegram.AlertAllPrefix):
+		if percent, coins, ok := apptelegram.ParseAlertAll(data); ok {
+			return a.followAllScreen(ctx, db, updateID, chatID, lang, percent, coins)
 		}
 	case strings.HasPrefix(data, apptelegram.AlertSwapPrefix):
 		id, coin, target, pair, parsed := apptelegram.ParseAlertSwap(data)

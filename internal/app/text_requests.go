@@ -55,10 +55,14 @@ func storedMessageUpdate(update tgbotapi.Update) ([]byte, error) {
 		Chat: &tgbotapi.Chat{ID: message.Chat.ID, Type: message.Chat.Type},
 	}
 	_, understood := apptelegram.ParseAlertRequest(message.Text)
+	understood = understood || len(apptelegram.ParseAlertRequests(message.Text)) > 0
+	keyword := apptelegram.ParseKeyword(message.Text)
 	switch coin := apptelegram.UnknownCoin(message.Text); {
 	case message.Text == "":
 		stored.Text, stored.Voice = "", &tgbotapi.Voice{} // Який саме файл надіслали, для відповіді неважливо.
 	case message.ForwardDate != 0:
+	case keyword != "":
+		stored.Text = string(keyword)
 	case understood:
 		stored.Text = message.Text
 	case coin != "":
@@ -73,8 +77,16 @@ func storedMessageUpdate(update tgbotapi.Update) ([]byte, error) {
 // textRequestScreen відповідає на звичайний текст: ставить алерт, показує монету або пояснює, що можна написати.
 func (a *App) textRequestScreen(ctx context.Context, db databaseExecutor, updateID, chatID int64, lang, text string) (screen, error) {
 	now := time.Now().UTC()
-	if !a.priceAlertsEnabled {
+	switch keyword := apptelegram.ParseKeyword(text); {
+	case keyword == apptelegram.KeywordStop:
+		return a.stopScreen(ctx, db, chatID, lang)
+	case keyword == apptelegram.KeywordAlerts:
+		return a.myAlertsScreen(ctx, db, chatID, lang, 0, "")
+	case keyword == apptelegram.KeywordPrice, !a.priceAlertsEnabled:
 		return a.startScreen(chatID, lang, now), nil
+	}
+	if requests := apptelegram.ParseAlertRequests(text); len(requests) > 0 {
+		return a.severalRequestsScreen(ctx, db, updateID, chatID, lang, requests)
 	}
 	request, ok := apptelegram.ParseAlertRequest(text)
 	unclear := a.helpScreen(chatID, lang, "help")

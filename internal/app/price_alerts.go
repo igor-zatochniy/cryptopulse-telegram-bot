@@ -516,20 +516,25 @@ func (a *App) triggerPriceAlertsSeparately(ctx context.Context, candidates []pri
 	return created, failures
 }
 
+// triggeredHeading — «BTC +5%. Дійшов до $65 388».
+func triggeredHeading(lang string, alert priceAlert) string {
+	key := "triggered_up"
+	if alert.Percent < 0 {
+		key = "triggered_down"
+	}
+	return fmt.Sprintf(apptelegram.AlertText(lang, key), coinLabel(alert.Symbol),
+		apptelegram.FormatAlertPercent(alert.Percent), apptelegram.FormatUSD(lang, alert.Target))
+}
+
 func (a *App) priceAlertTriggeredText(alert priceAlert, price float64, observedAt time.Time) string {
 	lang := alert.Lang
-	heading := "triggered_up"
-	if alert.Percent < 0 {
-		heading = "triggered_down"
-	}
 	priceLine := fmt.Sprintf(apptelegram.AlertText(lang, "triggered_price"),
 		observedAt.In(a.kyivLoc).Format("02.01 15:04"), apptelegram.FormatUSD(lang, price))
 	if rate, ok := a.uahRate(time.Now().UTC()); ok {
 		priceLine += fmt.Sprintf(apptelegram.AlertText(lang, "triggered_uah"), apptelegram.FormatUAH(lang, price*rate))
 	}
 	lines := []string{
-		"*" + fmt.Sprintf(apptelegram.AlertText(lang, heading), coinLabel(alert.Symbol),
-			apptelegram.FormatAlertPercent(alert.Percent), apptelegram.FormatUSD(lang, alert.Target)) + "*",
+		"*" + triggeredHeading(lang, alert) + "*",
 		"",
 		priceLine,
 		fmt.Sprintf(apptelegram.AlertText(lang, "triggered_base"), apptelegram.FormatUSD(lang, alert.Base)),
@@ -557,18 +562,21 @@ func (a *App) triggeredAlertKeyboard(ctx context.Context, job NotificationJob) *
 	}
 	dbCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	var symbol string
-	var percent, price float64
-	if err := a.db.QueryRowContext(dbCtx, `SELECT symbol, change_percent, trigger_price FROM price_alerts
-		WHERE id = $1 AND trigger_price IS NOT NULL`, job.PriceAlertID).Scan(&symbol, &percent, &price); err != nil {
+	alerts, err := loadFiredLevels(dbCtx, a.db, []int64{job.PriceAlertID})
+	if err != nil || len(alerts) == 0 {
 		slog.Warn("price alert is delivered without follow-up buttons", "alert_id", job.PriceAlertID, "error", err)
 		return nil
 	}
+	alert := alerts[0]
+	return a.triggeredLevelsKeyboard(job.Lang, alert.Symbol, alert.Percent, alert.price, a.shareAlertButton(dbCtx, job, alert.priceAlert))
+}
+
+func (a *App) triggeredLevelsKeyboard(lang, symbol string, percent, price float64, share *apptelegram.Button) *apptelegram.Keyboard {
 	levels := alertRange(price, nextAlertPercent(percent))
 	if levels.Up <= price || levels.Down >= price {
 		return nil
 	}
-	return apptelegram.AlertTriggeredKeyboard(job.Lang, coinLabel(symbol), percent > 0, levels)
+	return apptelegram.AlertTriggeredKeyboard(lang, coinLabel(symbol), percent > 0, levels, share)
 }
 
 // Кожне спрацювання фіксується окремо: timeout не скасовує вже створені jobs.

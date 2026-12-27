@@ -28,27 +28,27 @@ func editParams(chatID int64, messageID int, markup *apptelegram.Keyboard) (tgbo
 	return params, params.AddInterface("reply_markup", markup)
 }
 
-// sentMessageID читає відповідь Telegram на надсилання або зміну повідомлення. Бібліотека губить error_code
+// sentMessage читає відповідь Telegram на надсилання або зміну повідомлення. Бібліотека губить error_code
 // у відповіді на запит із файлом, а без нього заблокований бот виглядав би як тимчасова помилка.
-func sentMessageID(response *tgbotapi.APIResponse, err error) (int, error) {
+func sentMessage(response *tgbotapi.APIResponse, err error) (tgbotapi.Message, error) {
 	if err != nil {
 		var telegramErr *tgbotapi.Error
 		if errors.As(err, &telegramErr) && telegramErr.Code == 0 && response != nil {
 			telegramErr.Code = response.ErrorCode
 		}
-		return 0, err
+		return tgbotapi.Message{}, err
 	}
 	var message tgbotapi.Message
 	if err := json.Unmarshal(response.Result, &message); err != nil {
 		// Telegram уже прийняв повідомлення: повтор створив би дублікат.
 		slog.Warn("Telegram response has no message", "error", err)
 	}
-	return message.MessageID, nil
+	return message, nil
 }
 
 // sendCard надсилає картку новим повідомленням або, якщо messageID заданий, ставить її в наявне.
 // handled = false означає, що картку показати неможливо й те саме повідомлення треба надіслати текстом.
-func (a *App) sendCard(chatID int64, messageID int, card *messageCard, text string, markup *apptelegram.Keyboard) (sentID int, handled bool, err error) {
+func (a *App) sendCard(chatID int64, messageID int, card *messageCard, text string, markup *apptelegram.Keyboard) (sent tgbotapi.Message, handled bool, err error) {
 	caption := card.Caption
 	if caption == "" {
 		caption = text
@@ -57,7 +57,7 @@ func (a *App) sendCard(chatID int64, messageID int, card *messageCard, text stri
 	if err != nil || !fitsCaption(caption) {
 		slog.Error("price card is replaced with text", "kind", card.Card.Kind, "error", err)
 		appmetrics.TelegramSendErrorsTotal.WithLabelValues("card_fallback").Inc()
-		return 0, false, nil
+		return sent, false, nil
 	}
 
 	file := tgbotapi.FileBytes{Name: "price.png", Bytes: image}
@@ -68,7 +68,7 @@ func (a *App) sendCard(chatID int64, messageID int, card *messageCard, text stri
 		if markup != nil {
 			photo.ReplyMarkup = markup
 		}
-		sentID, err = sentMessageID(a.bot.Request(photo))
+		sent, err = sentMessage(a.bot.Request(photo))
 	} else {
 		var params tgbotapi.Params
 		if params, err = editParams(chatID, messageID, markup); err == nil {
@@ -77,17 +77,17 @@ func (a *App) sendCard(chatID int64, messageID int, card *messageCard, text stri
 			})
 		}
 		if err != nil {
-			return 0, true, err
+			return sent, true, err
 		}
-		sentID, err = sentMessageID(a.bot.UploadFiles("editMessageMedia", params, []tgbotapi.RequestFile{{Name: "photo", Data: file}}))
+		sent, err = sentMessage(a.bot.UploadFiles("editMessageMedia", params, []tgbotapi.RequestFile{{Name: "photo", Data: file}}))
 	}
 	if err == nil || !cardRejected(err, chatID) {
-		return sentID, true, err
+		return sent, true, err
 	}
 	// Наприклад, у групі заборонено фото: текст усе одно має дійти.
 	slog.Warn("Telegram rejected price card; sending text", "chat_id", chatID, "error", a.safeTelegramError(err))
 	appmetrics.TelegramSendErrorsTotal.WithLabelValues("card_fallback").Inc()
-	return 0, false, nil
+	return tgbotapi.Message{}, false, nil
 }
 
 // cardRejected відрізняє відмову саме для картки від помилок, які текст не виправить.

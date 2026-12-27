@@ -26,6 +26,7 @@ type telegramCall struct {
 	method, text, markup string
 	photoBytes           int
 	silent               bool
+	messageID            string
 }
 
 // photoTelegram відповідає як Telegram і запам'ятовує запити; reject повертає тіло помилки або порожній рядок.
@@ -33,6 +34,8 @@ type photoTelegram struct {
 	mu     sync.Mutex
 	calls  []telegramCall
 	menus  []chatMenuCall
+	inline []string // відповіді на inline-запити
+	lastID int      // якщо не 0, кожне нове повідомлення отримує наступний ID
 	reject func(method string) string
 }
 
@@ -41,7 +44,7 @@ func (s *photoTelegram) handle(w http.ResponseWriter, r *http.Request) {
 	_ = r.ParseMultipartForm(8 << 20)
 	call := telegramCall{method: method, markup: plainSpaces(r.FormValue("reply_markup"))}
 	call.text = plainSpaces(r.FormValue("text") + r.FormValue("caption") + r.FormValue("media"))
-	call.silent = r.FormValue("disable_notification") == "true"
+	call.silent, call.messageID = r.FormValue("disable_notification") == "true", r.FormValue("message_id")
 	if r.MultipartForm != nil {
 		for _, files := range r.MultipartForm.File {
 			file, err := files[0].Open()
@@ -56,6 +59,8 @@ func (s *photoTelegram) handle(w http.ResponseWriter, r *http.Request) {
 	defer s.mu.Unlock()
 	switch method {
 	case "answerCallbackQuery":
+	case "answerInlineQuery":
+		s.inline = append(s.inline, plainSpaces(r.FormValue("results")))
 	case "setMyCommands":
 		s.menus = append(s.menus, chatMenuCall{r.FormValue("scope"), r.FormValue("commands")})
 	default:
@@ -67,7 +72,15 @@ func (s *photoTelegram) handle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	_, _ = fmt.Fprint(w, `{"ok":true,"result":{"message_id":77,"date":1,"chat":{"id":1,"type":"private"}}}`)
+	id, photo := 77, ""
+	if s.lastID > 0 {
+		s.lastID++
+		id = s.lastID
+	}
+	if call.photoBytes > 0 {
+		photo = fmt.Sprintf(`,"photo":[{"file_id":"small"},{"file_id":"card-%d"}]`, id)
+	}
+	_, _ = fmt.Fprintf(w, `{"ok":true,"result":{"message_id":%d,"date":1,"chat":{"id":1,"type":"private"}%s}}`, id, photo)
 }
 
 func (s *photoTelegram) take() []telegramCall {

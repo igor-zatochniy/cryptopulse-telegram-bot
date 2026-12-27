@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image/color"
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/igor-zatochniy/cryptopulse-telegram-bot/internal/telegram"
@@ -28,7 +29,12 @@ const (
 	Digest Kind = "digest"
 	// Invite — скільки місць для алертів отримають людина та її друг.
 	Invite Kind = "invite"
+	// Burst — кілька рівнів, які спрацювали майже одночасно.
+	Burst Kind = "burst"
 )
+
+// MaxBurst — скільки рівнів вміщується на картці Burst.
+const MaxBurst = 6
 
 // Quote — стовпчик з ціною іншої монети під графіком.
 type Quote struct {
@@ -45,13 +51,16 @@ const (
 	Fired   = "fired"
 )
 
-// Alert — рядок картки Mine: шлях ціни від Base до Target.
+// Alert — рядок картки Mine: шлях ціни від Base до Target. На картці Burst Price — ціна спрацювання.
 type Alert struct {
 	Coin   string  `json:"coin"`
 	Price  float64 `json:"price"`
 	Base   float64 `json:"base"`
 	Target float64 `json:"target"`
 	State  string  `json:"state,omitempty"`
+	// Percent і History потрібні лише картці Burst: відсоток алерта зі знаком і графік монети за добу.
+	Percent float64   `json:"percent,omitempty"`
+	History []float64 `json:"history,omitempty"`
 }
 
 // Slots — місця для алертів: скільки вже є і скільки додасться.
@@ -88,6 +97,8 @@ type Card struct {
 	Bot  string `json:"bot,omitempty"`
 	Time string `json:"time,omitempty"`
 	Date string `json:"date,omitempty"`
+	// Minutes на картці Burst: за скільки хвилин спрацювали всі рівні.
+	Minutes int `json:"minutes,omitempty"`
 }
 
 var (
@@ -109,9 +120,9 @@ const (
 )
 
 var labels = map[string]map[string]string{
-	"ua": {"now": "%s зараз", "day": "%s за добу", "watching": "Стежу за %s", "level": "твій рівень %s", "per": "%s за 1 %s", "month": "30 днів", "current": "зараз", "nbu": "курс НБУ", "at": "зараз %s", "left": "ще %s", "removed": "прибрано", "fired": "спрацював", "daily": "зміна за добу", "you": "Тобі", "friend": "Другові", "places": "%d місць"},
-	"en": {"now": "%s now", "day": "%s in 24 h", "watching": "Watching %s", "level": "your level %s", "per": "%s per 1 %s", "month": "30 days", "current": "now", "nbu": "NBU rate", "at": "now %s", "left": "%s left", "removed": "removed", "fired": "fired", "daily": "24 h change", "you": "You", "friend": "Your friend", "places": "%d slots"},
-	"ru": {"now": "%s сейчас", "day": "%s за сутки", "watching": "Слежу за %s", "level": "твой уровень %s", "per": "%s за 1 %s", "month": "30 дней", "current": "сейчас", "nbu": "курс НБУ", "at": "сейчас %s", "left": "ещё %s", "removed": "убран", "fired": "сработал", "daily": "изменение за сутки", "you": "Тебе", "friend": "Другу", "places": "%d мест"},
+	"ua": {"now": "%s зараз", "day": "%s за добу", "watching": "Стежу за %s", "level": "твій рівень %s", "per": "%s за 1 %s", "month": "30 днів", "current": "зараз", "nbu": "курс НБУ", "at": "зараз %s", "left": "ще %s", "removed": "прибрано", "fired": "спрацював", "daily": "зміна за добу", "you": "Тобі", "friend": "Другові", "places": "%d місць", "within": "%s за %d хв", "mark": "рівень %s"},
+	"en": {"now": "%s now", "day": "%s in 24 h", "watching": "Watching %s", "level": "your level %s", "per": "%s per 1 %s", "month": "30 days", "current": "now", "nbu": "NBU rate", "at": "now %s", "left": "%s left", "removed": "removed", "fired": "fired", "daily": "24 h change", "you": "You", "friend": "Your friend", "places": "%d slots", "within": "%s in %d min", "mark": "level %s"},
+	"ru": {"now": "%s сейчас", "day": "%s за сутки", "watching": "Слежу за %s", "level": "твой уровень %s", "per": "%s за 1 %s", "month": "30 дней", "current": "сейчас", "nbu": "курс НБУ", "at": "сейчас %s", "left": "ещё %s", "removed": "убран", "fired": "сработал", "daily": "изменение за сутки", "you": "Тебе", "friend": "Другу", "places": "%d мест", "within": "%s за %d мин", "mark": "уровень %s"},
 }
 
 func label(lang, key string) string {
@@ -135,6 +146,9 @@ func (c Card) Validate() error {
 	}
 	if c.Kind == Invite {
 		return validateSlots(c.Slots)
+	}
+	if c.Kind == Burst {
+		return validateBurst(c.Alerts)
 	}
 	if !validPrice(c.Price) || c.Coin == "" {
 		return errors.New("card needs a coin with a valid price")
@@ -194,6 +208,18 @@ func validateSlots(slots []Slots) error {
 	return nil
 }
 
+func validateBurst(alerts []Alert) error {
+	if len(alerts) < 2 || len(alerts) > MaxBurst {
+		return errors.New("burst card has an invalid number of alerts")
+	}
+	for _, alert := range alerts {
+		if alert.Percent == 0 || len(alert.History) < minHistory || slices.ContainsFunc(alert.History, func(price float64) bool { return !validPrice(price) }) {
+			return errors.New("burst card needs the percentage and price history of every alert")
+		}
+	}
+	return validateAlerts(alerts)
+}
+
 func validateAlerts(alerts []Alert) error {
 	if len(alerts) == 0 {
 		return errors.New("alerts card needs alerts")
@@ -236,6 +262,8 @@ func (c Card) Render() (encoded []byte, err error) {
 		p.digest()
 	case Invite:
 		p.invite()
+	case Burst:
+		p.burst()
 	}
 	if p.err != nil {
 		return nil, p.err
@@ -883,6 +911,82 @@ func (p *painter) invite() {
 	}
 }
 
+// burst показує рівні, що спрацювали разом: кожен рядок — графік за добу, рівень і ціна в момент спрацювання.
+func (p *painter) burst() {
+	const header, row, right = 66.0, 82.0, cardWidth - sideMargin
+	alerts := p.card.Alerts
+	bottom := header + row*float64(len(alerts))
+	p.begin(bottom + footerHeight)
+
+	// Спільний відсоток або, якщо вони різні, скільки рівнів спрацювало.
+	count, ink := telegram.LevelsCount(p.card.Lang, len(alerts)), direction(alerts[0].Percent > 0)
+	title, same := telegram.FormatAlertPercent(alerts[0].Percent), true
+	for _, alert := range alerts {
+		same = same && alert.Percent == alerts[0].Percent
+		if (alert.Percent > 0) != (alerts[0].Percent > 0) {
+			ink = white
+		}
+	}
+	period := fmt.Sprintf(label(p.card.Lang, "within"), count, max(p.card.Minutes, 1))
+	if !same {
+		title = count
+		period = strings.TrimSpace(strings.TrimPrefix(period, count))
+	}
+	note := p.body(14)
+	noteWidth := p.width(note, period)
+	style := p.fit(textStyle{face: p.faces.displayBold, size: 36, spacing: -0.03}, title, right-sideMargin-noteWidth-12)
+	outline, _, err := style.outline(title, sideMargin, style.baseline(12, 42))
+	if err != nil {
+		p.err = err
+		return
+	}
+	p.glow(outline, 9, withAlpha(ink, 0.5))
+	p.fill(outline, ink)
+	p.text(note, right-noteWidth, 31, 19, muted, period)
+
+	for i, alert := range alerts {
+		p.burstRow(alert, header+row*float64(i))
+	}
+	p.footer(bottom)
+}
+
+func (p *painter) burstRow(alert Alert, top float64) {
+	const chartLeft, chartRight, chartTop, chartBottom, right = 84.0, 164.0, 18.0, 64.0, cardWidth - sideMargin
+	ink := direction(alert.Percent > 0)
+	p.rect(0, top, cardWidth, top+1, divider)
+	p.text(p.display(19), sideMargin, top+29, 24, white, alert.Coin)
+
+	low, high := min(alert.Price, alert.Target), max(alert.Price, alert.Target)
+	for _, price := range alert.History {
+		low, high = min(low, price), max(high, price)
+	}
+	y := func(price float64) float64 {
+		if high == low {
+			return top + (chartTop+chartBottom)/2
+		}
+		return top + chartBottom - (price-low)/(high-low)*(chartBottom-chartTop)
+	}
+	points := make([]point, 0, len(alert.History)+1)
+	for i, price := range alert.History {
+		points = append(points, point{chartLeft + (chartRight-chartLeft)*float64(i)/float64(len(alert.History)), y(price)})
+	}
+	points = append(points, point{chartRight, y(alert.Price)})
+	p.dashes(y(alert.Target), chartLeft, chartRight+8, 1.5, 4, 4, withAlpha(white, 0.7))
+	p.line(ink, 2.5, points...)
+	p.dot(chartRight, y(alert.Price), 4.5, white)
+
+	const textLeft = chartRight + 16
+	price := p.usd(alert.Price)
+	p.textRight(p.fit(p.display(18), price, right-textLeft), right, top+11, 23, white, price)
+	line := top + 36
+	if p.card.UAHRate > 0 {
+		p.textRight(p.fit(p.body(13), p.uah(alert.Price), right-textLeft), right, line, 17, gold, p.uah(alert.Price))
+		line += 19
+	}
+	level := fmt.Sprintf(label(p.card.Lang, "mark"), p.usd(alert.Target))
+	p.textRight(p.fit(p.body(13), level, right-textLeft), right, line, 17, muted, level)
+}
+
 // Alt описує картку словами: для журналів і перевірок, що малюнок збігається з текстом повідомлення.
 func (c Card) Alt() string {
 	parts := []string{string(c.Kind)}
@@ -897,7 +1001,7 @@ func (c Card) Alt() string {
 	for _, side := range c.Slots {
 		parts = append(parts, fmt.Sprintf("%d+%d", side.Have, side.Added))
 	}
-	if c.Kind == Mine || c.Kind == Digest || c.Kind == Invite {
+	if c.Kind == Mine || c.Kind == Digest || c.Kind == Invite || c.Kind == Burst {
 		return strings.Join(parts, " ")
 	}
 	parts = append(parts, c.Coin, telegram.FormatUSD(c.Lang, c.Price))

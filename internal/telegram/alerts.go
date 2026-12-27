@@ -2,7 +2,9 @@ package telegram
 
 import (
 	"fmt"
+	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -22,6 +24,8 @@ const (
 	AlertRestorePrefix = "alerts_back_"
 	// AlertSwapPrefix прибирає один алерт і ставить замість нього новий.
 	AlertSwapPrefix = "alerts_swap_"
+	// AlertAllPrefix ставить однаковий крок на кілька монет одразу.
+	AlertAllPrefix = "alerts_all_"
 
 	// Ці кнопки є лише в повідомленнях, надісланих попередніми версіями бота.
 	AlertMenuCallback     = "alerts_menu"
@@ -46,11 +50,17 @@ var alertMessages = map[string]map[string]string{
 		"watch_down": "Напишу, коли %s впаде до *%s*.",
 		"watch_both": "Напишу, коли %s дійде до *%s* або впаде до *%s*.",
 		"watch_soon": "Зазвичай на це йде кілька днів.",
-		"ask_up":     "А якщо ціна піде вгору?", "ask_down": "А якщо ціна піде вниз?",
+		"watch_many": "Напишу, щойно ціна дійде до будь-якого з цих рівнів.",
+		"line_far":   "%s: надто далеко від ціни.", "line_full": "%s: вільних місць більше немає.", "line_failed": "%s: не вийшло, спробуй ще раз.",
+		"stop_alerts": "Щоб я не писав, прибери алерти", "silent": "Я нічого не надсилаю", "silent_note": "Щоб отримувати повідомлення, постав алерт.",
+		"ask_up": "А якщо ціна піде вгору?", "ask_down": "А якщо ціна піде вниз?",
 
 		"triggered_up": "%s %s. Дійшов до %s", "triggered_down": "%s %s. Опустився до %s",
 		"triggered_price": "Ціна на %s (Київ): *%s*", "triggered_uah": ", це %s",
 		"triggered_base": "Коли алерт ставили, було %s.", "triggered_ask": "Стежити далі?",
+
+		"burst_market": "Ринок", "burst_up": "росте", "burst_down": "падає", "burst_mixed": "Спрацювали %s", "burst_note": "Зібрав в одне повідомлення.", "burst_price": "о %s ціна %s",
+		"btn_all_next": "За всіма, ще %s", "btn_all_rebound": "За відскоком, %s", "btn_all_pullback": "За відкатом, %s",
 
 		"passed":    "%s уже %s: рівень %s пройдено. Обери новий.",
 		"too_far":   "*До %s дуже далеко*\nПеревір число або обери рівень.",
@@ -90,11 +100,17 @@ var alertMessages = map[string]map[string]string{
 		"watch_down": "I'll message you when %s falls to *%s*.",
 		"watch_both": "I'll message you when %s reaches *%s* or falls to *%s*.",
 		"watch_soon": "It usually takes a few days.",
-		"ask_up":     "And if the price goes up?", "ask_down": "And if the price goes down?",
+		"watch_many": "I'll message you as soon as the price reaches any of these levels.",
+		"line_far":   "%s: too far from the price.", "line_full": "%s: no free slots left.", "line_failed": "%s: it did not work, try again.",
+		"stop_alerts": "To stop my messages, remove the alerts", "silent": "I am not sending you anything", "silent_note": "To get messages, set an alert.",
+		"ask_up": "And if the price goes up?", "ask_down": "And if the price goes down?",
 
 		"triggered_up": "%s %s. Reached %s", "triggered_down": "%s %s. Fell to %s",
 		"triggered_price": "Price at %s (Kyiv): *%s*", "triggered_uah": ", that is %s",
 		"triggered_base": "It was %s when the alert was set.", "triggered_ask": "Keep watching?",
+
+		"burst_market": "The market", "burst_up": "is rising", "burst_down": "is falling", "burst_mixed": "Reached: %s", "burst_note": "All in one message.", "burst_price": "at %s the price was %s",
+		"btn_all_next": "All of them, %s more", "btn_all_rebound": "Rebound, %s", "btn_all_pullback": "Pullback, %s",
 
 		"passed":    "%s is already at %s: the %s level is behind. Pick a new one.",
 		"too_far":   "*%s is very far away*\nCheck the number or pick a level.",
@@ -134,11 +150,17 @@ var alertMessages = map[string]map[string]string{
 		"watch_down": "Напишу, когда %s упадёт до *%s*.",
 		"watch_both": "Напишу, когда %s дойдёт до *%s* или упадёт до *%s*.",
 		"watch_soon": "Обычно на это уходит несколько дней.",
-		"ask_up":     "А если цена пойдёт вверх?", "ask_down": "А если цена пойдёт вниз?",
+		"watch_many": "Напишу, как только цена дойдёт до любого из этих уровней.",
+		"line_far":   "%s: слишком далеко от цены.", "line_full": "%s: свободных мест больше нет.", "line_failed": "%s: не получилось, попробуй ещё раз.",
+		"stop_alerts": "Чтобы я не писал, убери алерты", "silent": "Я ничего не присылаю", "silent_note": "Чтобы получать сообщения, поставь алерт.",
+		"ask_up": "А если цена пойдёт вверх?", "ask_down": "А если цена пойдёт вниз?",
 
 		"triggered_up": "%s %s. Дошёл до %s", "triggered_down": "%s %s. Опустился до %s",
 		"triggered_price": "Цена на %s (Киев): *%s*", "triggered_uah": ", это %s",
 		"triggered_base": "Когда алерт ставили, было %s.", "triggered_ask": "Следить дальше?",
+
+		"burst_market": "Рынок", "burst_up": "растёт", "burst_down": "падает", "burst_mixed": "Сработали %s", "burst_note": "Собрал в одно сообщение.", "burst_price": "в %s цена %s",
+		"btn_all_next": "За всеми, ещё %s", "btn_all_rebound": "За отскоком, %s", "btn_all_pullback": "За откатом, %s",
 
 		"passed":    "%s уже %s: уровень %s пройден. Выбери новый.",
 		"too_far":   "*До %s очень далеко*\nПроверь число или выбери уровень.",
@@ -239,10 +261,13 @@ func AlertUndoCallback(coin string, ids []int64) string {
 	return data
 }
 
+// fitsCallback: довші дані кнопки Telegram не приймає.
+func fitsCallback(data string) bool { return len(data) <= 64 }
+
 // ParseAlertUndo розбирає дані кнопки AlertUndoCallback.
 func ParseAlertUndo(data string) (coin string, ids []int64, ok bool) {
 	parts := strings.Split(strings.TrimPrefix(data, AlertUndoPrefix), "_")
-	if !strings.HasPrefix(data, AlertUndoPrefix) || len(parts) < 2 || len(parts) > 3 {
+	if !strings.HasPrefix(data, AlertUndoPrefix) || len(parts) < 2 || len(parts) > 1+maxAlertRequests {
 		return "", nil, false
 	}
 	for _, raw := range parts[1:] {
@@ -334,21 +359,101 @@ func AlertCreatedKeyboard(lang, coin string, ids []int64, created, pair float64,
 		rows = append(rows, buttonRow(primary(digestButton(lang, "btn_accept", DigestAcceptCallback))))
 	}
 	last := buttonRow(alertListButton(lang))
-	if len(ids) > 0 {
-		last = buttonRow(newButton(AlertText(lang, "btn_cancel"), AlertUndoCallback(coin, ids)), alertListButton(lang))
+	if undo := AlertUndoCallback(coin, ids); len(ids) > 0 && fitsCallback(undo) {
+		last = buttonRow(newButton(AlertText(lang, "btn_cancel"), undo), alertListButton(lang))
 	}
 	return newKeyboard(append(rows, last)...)
 }
 
 // AlertTriggeredKeyboard — продовження після спрацювання: той самий рух далі або розворот.
-func AlertTriggeredKeyboard(lang, coin string, rising bool, levels AlertRange) *Keyboard {
+// share — кнопка «Переслати другу»; nil, якщо пересилати нікому.
+func AlertTriggeredKeyboard(lang, coin string, rising bool, levels AlertRange, share *Button) *Keyboard {
 	next := alertButton(lang, "btn_next", true, levels.Up, AlertSetCallback(coin, levels.Up, levels.Down))
 	back := alertButton(lang, "btn_pullback", false, levels.Down, AlertSetCallback(coin, levels.Down, levels.Up))
 	if !rising {
 		next = alertButton(lang, "btn_next", false, levels.Down, AlertSetCallback(coin, levels.Down, levels.Up))
 		back = alertButton(lang, "btn_rebound", true, levels.Up, AlertSetCallback(coin, levels.Up, levels.Down))
 	}
-	return newKeyboard(buttonRow(primary(next)), buttonRow(back, alertListButton(lang)))
+	rows := [][]Button{buttonRow(primary(next)), buttonRow(back, alertListButton(lang))}
+	if share != nil {
+		rows = append(rows, buttonRow(*share))
+	}
+	return newKeyboard(rows...)
+}
+
+// BurstKeyboard продовжує стеження одразу за всіма монетами: той самий рух далі або розворот на percent відсотків.
+func BurstKeyboard(lang string, rising bool, percent float64, coins []string) *Keyboard {
+	button := func(key string, up bool) Button {
+		signed := percent
+		if !up {
+			signed = -percent
+		}
+		data := AlertAllPrefix + strconv.FormatFloat(signed, 'f', -1, 64) + "_" + strings.Join(coins, "_")
+		return newButton(alertArrow(up)+" "+fmt.Sprintf(AlertText(lang, key), trimPercent(percent)+"%"), data)
+	}
+	turn := "btn_all_pullback"
+	if !rising {
+		turn = "btn_all_rebound"
+	}
+	return newKeyboard(buttonRow(primary(button("btn_all_next", rising))), buttonRow(button(turn, !rising)), buttonRow(alertListButton(lang)))
+}
+
+// ParseAlertAll розбирає дані кнопок BurstKeyboard.
+func ParseAlertAll(data string) (percent float64, coins []string, ok bool) {
+	parts := strings.Split(strings.TrimPrefix(data, AlertAllPrefix), "_")
+	if !strings.HasPrefix(data, AlertAllPrefix) || len(parts) < 2 || len(parts) > 1+len(AlertCoins) {
+		return 0, nil, false
+	}
+	percent, err := strconv.ParseFloat(parts[0], 64)
+	if err != nil || percent == 0 || math.IsNaN(percent) || math.Abs(percent) > 50 {
+		return 0, nil, false
+	}
+	for i, coin := range parts[1:] {
+		if !slices.Contains(AlertCoins, coin) || slices.Contains(parts[1:1+i], coin) {
+			return 0, nil, false
+		}
+	}
+	return percent, parts[1:], true
+}
+
+// BurstMixedKeyboard — рівні спрацювали в різні боки, тож спільного кроку немає.
+func BurstMixedKeyboard(lang string) *Keyboard {
+	return newKeyboard(buttonRow(primary(newButton(AlertText(lang, "btn_new"), AlertCoinPrefix+AlertCoins[0])), alertListButton(lang)))
+}
+
+// LevelsCount — «3 рівні»; рахує від двох.
+func LevelsCount(lang string, count int) string {
+	return fmt.Sprintf(levelsForm(lang, count, false), count)
+}
+
+// YourLevels — «3 твої рівні».
+func YourLevels(lang string, count int) string {
+	return fmt.Sprintf(levelsForm(lang, count, true), count)
+}
+
+func levelsForm(lang string, count int, yours bool) string {
+	few := count >= 2 && count <= 4
+	switch {
+	case lang == "en" && yours:
+		return "%d of your levels"
+	case lang == "en":
+		return "%d levels"
+	case lang == "ru" && yours && few:
+		return "%d твоих уровня"
+	case lang == "ru" && yours:
+		return "%d твоих уровней"
+	case lang == "ru" && few:
+		return "%d уровня"
+	case lang == "ru":
+		return "%d уровней"
+	case yours && few:
+		return "%d твої рівні"
+	case yours:
+		return "%d твоїх рівнів"
+	case few:
+		return "%d рівні"
+	}
+	return "%d рівнів"
 }
 
 // MyAlert — кнопка алерта на екрані «Мої алерти».

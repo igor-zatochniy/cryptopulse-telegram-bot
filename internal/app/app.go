@@ -152,7 +152,8 @@ type App struct {
 	ownerChatID        int64
 	cardImages         cardImages
 	// lastAlbum — останній альбом, на який бот уже відповів.
-	lastAlbum atomic.Value
+	lastAlbum     atomic.Value
+	inlineQueries atomic.Int32
 	// Сигнали будять обробників одразу після запису в БД. Без них відповідь чекала б опитування двох черг,
 	// по 2 секунди кожна; саме опитування лишається запасним шляхом.
 	updateSignals []chan struct{}

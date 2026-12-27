@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -244,6 +245,13 @@ func (a *App) formatScheduledNotificationTime(scheduledAt time.Time) string {
 	return scheduledAt.In(a.kyivLoc).Format("15:04")
 }
 
+// noOtherAlertInDelivery: поки одне повідомлення про алерти чату надсилається, решта чекає на нього.
+// Воно забере готові алерти із собою, а не дасть обробникам надіслати їх поодинці.
+const noOtherAlertInDelivery = `(nj.kind <> 'price_alert' OR NOT EXISTS (
+			SELECT 1 FROM notification_jobs AS other WHERE other.chat_id = nj.chat_id AND other.kind = 'price_alert'
+			AND other.id <> nj.id AND other.status = 'sending' AND other.claimed_until > NOW()
+		))`
+
 func (a *App) claimPendingNotificationJob(ctx context.Context) (*NotificationJob, error) {
 	dbCtx, dbCancel := context.WithTimeout(ctx, 5*time.Second)
 	defer dbCancel()
@@ -266,6 +274,7 @@ func (a *App) claimPendingNotificationJob(ctx context.Context) (*NotificationJob
 			OR nj.claimed_until IS NULL
 			OR nj.claimed_until < NOW()
 		)
+		AND `+noOtherAlertInDelivery+`
 		ORDER BY (nj.kind = 'price_alert') DESC, nj.scheduled_at ASC, nj.id ASC
 		LIMIT $1`, workers.OutboxClaimCandidateLimit)
 	if err != nil {
@@ -320,6 +329,7 @@ func (a *App) claimPendingNotificationJob(ctx context.Context) (*NotificationJob
 			OR nj.claimed_until IS NULL
 			OR nj.claimed_until < NOW()
 		)
+		AND `+noOtherAlertInDelivery+`
 		RETURNING nj.id, nj.chat_id, nj.language_code, nj.message_text, nj.claim_token::text, nj.scheduled_at, nj.attempts,
 		          nj.kind, COALESCE(nj.price_alert_id, 0), COALESCE(nj.card::text, ''), nj.digest
 	`, workers.PostgresInterval(workers.NotificationJobClaimWindow), candidate.id).Scan(
@@ -395,11 +405,6 @@ func (a *App) processNotificationJob(ctx context.Context, job NotificationJob) {
 		return
 	}
 
-	keyboard := apptelegram.DigestKeyboard(job.Lang, a.priceAlertsEnabled)
-	if job.Kind == notificationPriceAlert {
-		keyboard = a.triggeredAlertKeyboard(ctx, job)
-	}
-
 	settingsCtx, settingsCancel := context.WithTimeout(ctx, workers.NotificationSubscriptionCheckTimeout)
 	silent := a.silentDelivery(settingsCtx, job, time.Now())
 	settingsCancel()
@@ -417,58 +422,87 @@ func (a *App) processNotificationJob(ctx context.Context, job NotificationJob) {
 		return
 	}
 
-	sentMessageID, err := a.sendNotification(job, keyboard, silent)
-	if err != nil {
-		errorType := "transient"
-		safeErr := a.safeTelegramError(err)
-		slog.Error("failed to send notification", "kind", job.Kind, "chat_id", job.ChatID, "error", safeErr)
+	outgoing, keyboard := job, apptelegram.DigestKeyboard(job.Lang, a.priceAlertsEnabled)
+	var burst alertBurst
+	if job.Kind == notificationPriceAlert {
+		if burst = a.collectAlertBurst(ctx, job); len(burst.alerts) > 0 {
+			message := a.burstMessage(job.Lang, burst.alerts)
+			outgoing.Text, outgoing.Card, keyboard = message.text, message.card.encode(), message.keyboard
+		} else {
+			keyboard = a.triggeredAlertKeyboard(ctx, job)
+		}
+	}
+	jobs := append([]NotificationJob{job}, burst.jobs...)
 
+	sent, err := a.sendNotification(outgoing, keyboard, silent)
+	if err != nil {
 		if newChatID, migrated := migratedTelegramChatID(err, job.ChatID); migrated &&
 			a.followMigratedTelegramChat(ctx, job.ChatID, newChatID) {
 			observeNotificationDelivery(job, "chat_migrated")
 			return
 		}
-
-		if apptelegram.IsPermanentSendError(err) {
-			errorType = "permanent"
-			if markErr := a.markNotificationJobFailed(ctx, job, safeErr, true); markErr != nil {
-				if errors.Is(markErr, errJobOwnershipLost) {
-					slog.Warn("ignored stale notification failure result", "job_id", job.ID, "attempts", job.Attempts)
-				} else {
-					slog.Error("failed to persist permanent notification failure", "chat_id", job.ChatID, "error", markErr)
-				}
-			}
-		} else if notificationAttemptsExhausted(job, time.Now().UTC(), err) {
-			errorType = "exhausted"
-			if markErr := a.markNotificationJobFailed(ctx, job, safeErr, false); markErr != nil {
-				if errors.Is(markErr, errJobOwnershipLost) {
-					slog.Warn("ignored stale notification failure result", "job_id", job.ID, "attempts", job.Attempts)
-				} else {
-					slog.Error("failed to persist exhausted notification failure", "chat_id", job.ChatID, "error", markErr)
-				}
-			}
-		} else {
-			if markErr := a.retryNotificationJobAfter(ctx, job, err, notificationSendRetryDelay(job, err)); markErr != nil {
-				if errors.Is(markErr, errJobOwnershipLost) {
-					slog.Warn("ignored stale notification retry result", "job_id", job.ID, "attempts", job.Attempts)
-				} else {
-					slog.Error("failed to persist notification retry", "chat_id", job.ChatID, "error", markErr)
-				}
-			}
+		for _, failed := range jobs {
+			a.recordNotificationFailure(ctx, failed, err)
 		}
-
-		appmetrics.TelegramSendErrorsTotal.WithLabelValues(errorType).Inc()
-		observeNotificationDelivery(job, "failed_"+errorType)
 		return
 	}
+	photo := sentPhotoID(sent)
+	if len(burst.alerts) > 0 {
+		photo = sql.NullString{} // Спільну картку не пересилають: кнопка є лише під окремим алертом.
+	}
+	for _, delivered := range jobs {
+		a.recordNotificationSent(ctx, delivered, sent.MessageID, photo)
+	}
+	if burst.replaces > 0 {
+		a.replaceAlertMessage(ctx, job.ChatID, burst.replaces, sent.MessageID)
+	}
+}
 
+func (a *App) recordNotificationFailure(ctx context.Context, job NotificationJob, err error) {
+	errorType := "transient"
+	safeErr := a.safeTelegramError(err)
+	slog.Error("failed to send notification", "kind", job.Kind, "chat_id", job.ChatID, "error", safeErr)
+
+	if apptelegram.IsPermanentSendError(err) {
+		errorType = "permanent"
+		if markErr := a.markNotificationJobFailed(ctx, job, safeErr, true); markErr != nil {
+			if errors.Is(markErr, errJobOwnershipLost) {
+				slog.Warn("ignored stale notification failure result", "job_id", job.ID, "attempts", job.Attempts)
+			} else {
+				slog.Error("failed to persist permanent notification failure", "chat_id", job.ChatID, "error", markErr)
+			}
+		}
+	} else if notificationAttemptsExhausted(job, time.Now().UTC(), err) {
+		errorType = "exhausted"
+		if markErr := a.markNotificationJobFailed(ctx, job, safeErr, false); markErr != nil {
+			if errors.Is(markErr, errJobOwnershipLost) {
+				slog.Warn("ignored stale notification failure result", "job_id", job.ID, "attempts", job.Attempts)
+			} else {
+				slog.Error("failed to persist exhausted notification failure", "chat_id", job.ChatID, "error", markErr)
+			}
+		}
+	} else {
+		if markErr := a.retryNotificationJobAfter(ctx, job, err, notificationSendRetryDelay(job, err)); markErr != nil {
+			if errors.Is(markErr, errJobOwnershipLost) {
+				slog.Warn("ignored stale notification retry result", "job_id", job.ID, "attempts", job.Attempts)
+			} else {
+				slog.Error("failed to persist notification retry", "chat_id", job.ChatID, "error", markErr)
+			}
+		}
+	}
+
+	appmetrics.TelegramSendErrorsTotal.WithLabelValues(errorType).Inc()
+	observeNotificationDelivery(job, "failed_"+errorType)
+}
+
+func (a *App) recordNotificationSent(ctx context.Context, job NotificationJob, sentMessageID int, photo sql.NullString) {
 	finalizationAttempts, err := defaultSentFinalizationPolicy.finalize(
 		ctx,
 		"notification",
 		job.ID,
 		sentMessageID,
 		func(finalCtx context.Context) error {
-			return a.markNotificationJobSentOnce(finalCtx, job)
+			return a.markNotificationJobSentOnce(finalCtx, job, sentMessageID, photo)
 		},
 	)
 	if err != nil {
@@ -498,12 +532,15 @@ func (a *App) processNotificationJob(ctx context.Context, job NotificationJob) {
 	observeNotificationDelivery(job, "sent")
 }
 
-func (a *App) sendNotification(job NotificationJob, keyboard *apptelegram.Keyboard, silent bool) (int, error) {
+func (a *App) sendNotification(job NotificationJob, keyboard *apptelegram.Keyboard, silent bool) (tgbotapi.Message, error) {
 	text := notificationMessageForDelivery(job, time.Now().UTC())
 	if card := decodeMessageCard(job.Card); card != nil {
 		card.silent = silent
-		if messageID, handled, err := a.sendCard(job.ChatID, 0, card, text, keyboard); handled {
-			return messageID, err
+		if card.Caption != "" {
+			card.Caption += strings.TrimPrefix(text, job.Text) // Попередження про затримку потрібне й під карткою.
+		}
+		if sent, handled, err := a.sendCard(job.ChatID, 0, card, text, keyboard); handled {
+			return sent, err
 		}
 	}
 	msg := tgbotapi.NewMessage(job.ChatID, text)
@@ -512,8 +549,7 @@ func (a *App) sendNotification(job NotificationJob, keyboard *apptelegram.Keyboa
 	if keyboard != nil {
 		msg.ReplyMarkup = keyboard
 	}
-	sentMessage, err := a.bot.Send(msg)
-	return sentMessage.MessageID, err
+	return a.bot.Send(msg)
 }
 
 func observeNotificationDelivery(job NotificationJob, status string) {
@@ -586,7 +622,7 @@ func (a *App) deferNotificationJob(ctx context.Context, job NotificationJob, pro
 	observeNotificationDelivery(job, "retry")
 }
 
-func (a *App) markNotificationJobSentOnce(ctx context.Context, job NotificationJob) error {
+func (a *App) markNotificationJobSentOnce(ctx context.Context, job NotificationJob, messageID int, photo sql.NullString) error {
 	tx, err := a.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		appmetrics.DBOperationsTotal.WithLabelValues("mark_notification_sent", "error").Inc()
@@ -604,6 +640,8 @@ func (a *App) markNotificationJobSentOnce(ctx context.Context, job NotificationJ
 		     claim_token = NULL,
 		     claimed_until = NULL,
 		     last_error = NULL,
+		     telegram_message_id = NULLIF($4::bigint, 0),
+		     photo_file_id = $5,
 		     updated_at = NOW()
 		 WHERE id = $1
 		 AND status = 'sending'
@@ -612,6 +650,8 @@ func (a *App) markNotificationJobSentOnce(ctx context.Context, job NotificationJ
 		job.ID,
 		job.ClaimToken,
 		job.Attempts,
+		messageID,
+		photo,
 	)
 	if err != nil {
 		appmetrics.DBOperationsTotal.WithLabelValues("mark_notification_sent", "error").Inc()

@@ -47,7 +47,12 @@ func sampleCards() map[string]Card {
 		"digest":     {Kind: Digest, UAHRate: 45.74, Quotes: append([]Quote{{Coin: "BTC", Price: 62274, Change: &change}}, quotes...), Bot: base.Bot, Time: "09:00", Date: "26 грудня"},
 		"invite":     {Kind: Invite, Slots: []Slots{{Have: 10, Added: 5}, {Have: 10, Added: 5}}},
 		"invite max": {Kind: Invite, Slots: []Slots{{Have: 30}, {Have: 10, Added: 5}}},
-		"mine long":  {Kind: Mine, UAHRate: 45.74, Alerts: sampleAlerts(11), Bot: base.Bot, Time: base.Time},
+		"burst": {Kind: Burst, UAHRate: 45.74, Bot: base.Bot, Time: "27.12, 16:05", Minutes: 10, Alerts: []Alert{
+			{Coin: "BTC", Price: 61980, Base: 65413, Target: 62142, Percent: -5, History: wave(61980, 1, 5)},
+			{Coin: "ETH", Price: 1549, Base: 1637, Target: 1555, Percent: -5, History: wave(1549, 1, 5)},
+			{Coin: "SOL", Price: 80.9, Base: 76.85, Target: 80.69, Percent: 5, History: wave(80.9, 1, -5)},
+		}},
+		"mine long": {Kind: Mine, UAHRate: 45.74, Alerts: sampleAlerts(11), Bot: base.Bot, Time: base.Time},
 	}
 }
 
@@ -89,6 +94,8 @@ func TestEveryCardRendersInEveryLanguage(t *testing.T) {
 			picture := render(t, card)
 			height := heights[card.Kind]
 			switch rows := len(card.Alerts); {
+			case card.Kind == Burst:
+				height = 66 + 82*rows + 34
 			case rows > maxFullRows:
 				height = 46*rows + 34
 			case rows > 0:
@@ -309,5 +316,48 @@ func TestInviteColumnsHaveEqualMargins(t *testing.T) {
 	}
 	if left, right := first, cardWidth-last; math.Abs(left-sideMargin) > 1 || math.Abs(right-sideMargin) > 1 {
 		t.Errorf("margins = %.1f and %.1f, want %.1f", left, right, sideMargin)
+	}
+}
+
+// Спільний відсоток стоїть у заголовку, лише коли він однаковий, а колір заголовка — коли збігається напрямок.
+func TestBurstTitleColorFollowsDirection(t *testing.T) {
+	card := sampleCards()["burst"]
+	inTitle := func(picture image.Image, ink color.NRGBA) bool {
+		for y := 14.0; y < 52; y++ {
+			for x := sideMargin; x < 200; x++ {
+				if at(picture, x, y) == ink {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	if picture := render(t, card); !inTitle(picture, white) || inTitle(picture, fall) {
+		t.Error("mixed directions need a neutral title")
+	}
+	card.Alerts = card.Alerts[:2]
+	if picture := render(t, card); !inTitle(picture, fall) {
+		t.Error("falling title has no falling color")
+	}
+}
+
+func TestBurstRejectsIncompleteData(t *testing.T) {
+	complete := sampleCards()["burst"].Alerts
+	broken := func(change func(*Alert)) []Alert {
+		alerts := append([]Alert(nil), complete...)
+		change(&alerts[1])
+		return alerts
+	}
+	for name, alerts := range map[string][]Alert{
+		"one alert":     complete[:1],
+		"too many":      append(append(append([]Alert(nil), complete...), complete...), complete...),
+		"no history":    broken(func(a *Alert) { a.History = nil }),
+		"bad history":   broken(func(a *Alert) { a.History = []float64{1, math.NaN()} }),
+		"no percentage": broken(func(a *Alert) { a.Percent = 0 }),
+		"no price":      broken(func(a *Alert) { a.Price = 0 }),
+	} {
+		if data, err := (Card{Kind: Burst, Alerts: alerts}).Render(); err == nil || data != nil {
+			t.Errorf("%s is rendered", name)
+		}
 	}
 }

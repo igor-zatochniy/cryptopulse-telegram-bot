@@ -1376,7 +1376,7 @@ func TestIntegrationStaleNotificationClaimCannotMarkSent(t *testing.T) {
 		t.Fatalf("Telegram send calls from stale worker = %d, want 0", sendCalls)
 	}
 
-	err = app.markNotificationJobSentOnce(context.Background(), *job)
+	err = app.markNotificationJobSentOnce(context.Background(), *job, 1, sql.NullString{})
 	if !errors.Is(err, errJobOwnershipLost) {
 		t.Fatalf("mark stale notification job sent error = %v, want %v", err, errJobOwnershipLost)
 	}

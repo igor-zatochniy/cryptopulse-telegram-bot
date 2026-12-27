@@ -65,7 +65,9 @@ func (a *App) recordStart(ctx context.Context, db databaseExecutor, chatID int64
 	}
 	source, invitedBy := sourceDirect, sql.NullInt64{}
 	payload = strings.ToLower(strings.TrimSpace(payload))
-	if code, isInvite := strings.CutPrefix(payload, invitePrefix); isInvite && inviteCodePattern.MatchString(code) {
+	code, isInvite := strings.CutPrefix(payload, invitePrefix)
+	code, _, _ = strings.Cut(code, "_") // Після коду може стояти монета, рівні якої треба показати.
+	if isInvite && inviteCodePattern.MatchString(code) {
 		source = sourceFriend
 		err := db.QueryRowContext(ctx, `SELECT chat_id FROM invite_links WHERE code = $1 AND chat_id <> $2`, code, chatID).Scan(&invitedBy)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {

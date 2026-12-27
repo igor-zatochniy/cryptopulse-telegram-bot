@@ -2,6 +2,8 @@ package telegram
 
 import (
 	"encoding/json"
+	"net/url"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -42,8 +44,8 @@ func TestAlertKeyboardsFitTelegramLimits(t *testing.T) {
 				"levels":         AlertLevelsKeyboard(lang, coin, []AlertRange{levels, levels}),
 				"created":        AlertCreatedKeyboard(lang, coin, ids[:1], levels.Up, levels.Down, true),
 				"created both":   AlertCreatedKeyboard(lang, coin, ids, levels.Up, 0, true),
-				"triggered rise": AlertTriggeredKeyboard(lang, coin, true, levels),
-				"triggered fall": AlertTriggeredKeyboard(lang, coin, false, levels),
+				"triggered rise": AlertTriggeredKeyboard(lang, coin, true, levels, nil),
+				"triggered fall": AlertTriggeredKeyboard(lang, coin, false, levels, nil),
 				"canceled":       AlertCanceledKeyboard(lang, coin),
 				"retry":          AlertRetryKeyboard(lang, coin),
 				"home":           AlertHomeKeyboard(lang),
@@ -96,8 +98,8 @@ func TestScreensHaveAtMostOnePrimaryButton(t *testing.T) {
 		{"one level", "▼ Напиши й про $59\u00a0160", AlertCreatedKeyboard("ua", "BTC", []int64{1}, 65388, 59160, true)},
 		{"both levels", "Так, щоранку", AlertCreatedKeyboard("ua", "BTC", []int64{1, 2}, 65388, 0, true)},
 		{"nothing to offer", "", AlertCreatedKeyboard("ua", "BTC", []int64{1, 2}, 65388, 0, false)},
-		{"rise", "▲ Далі $65\u00a0388", AlertTriggeredKeyboard("ua", "BTC", true, levels)},
-		{"fall", "▼ Далі $59\u00a0160", AlertTriggeredKeyboard("ua", "BTC", false, levels)},
+		{"rise", "▲ Далі $65\u00a0388", AlertTriggeredKeyboard("ua", "BTC", true, levels, nil)},
+		{"fall", "▼ Далі $59\u00a0160", AlertTriggeredKeyboard("ua", "BTC", false, levels, nil)},
 		{"mine", "Новий алерт", MyAlertsKeyboard("ua", mine, true, true)},
 		{"mine, alerts are off", "", MyAlertsKeyboard("ua", mine, false, true)},
 		{"canceled", "Обрати рівень", AlertCanceledKeyboard("ua", "BTC")},
@@ -149,10 +151,77 @@ func TestAlertCallbacksRoundTrip(t *testing.T) {
 			t.Errorf("accepted %q", data)
 		}
 	}
-	for _, data := range []string{"alerts_undo_BTC", "alerts_undo_BTC_0", "alerts_undo_BTC_-1", "alerts_undo_BTC_x", "alerts_undo_BTC_1_2_3"} {
+	for _, data := range []string{"alerts_undo_BTC", "alerts_undo_BTC_0", "alerts_undo_BTC_-1", "alerts_undo_BTC_x", "alerts_undo_BTC_1_2_3_4_5_6"} {
 		if _, _, ok := ParseAlertUndo(data); ok {
 			t.Errorf("accepted %q", data)
 		}
+	}
+}
+
+func TestBurstKeyboardSetsTheSameStepForAllCoins(t *testing.T) {
+	keyboard := BurstKeyboard("ua", false, 5, []string{"BTC", "ETH"})
+	next, rebound := keyboard.InlineKeyboard[0][0], keyboard.InlineKeyboard[1][0]
+	if next.Text != "▼ За всіма, ще 5%" || next.Style != "primary" || rebound.Text != "▲ За відскоком, 5%" {
+		t.Errorf("buttons: %+v, %+v", next, rebound)
+	}
+	percent, coins, ok := ParseAlertAll(*next.CallbackData)
+	if !ok || percent != -5 || !slices.Equal(coins, []string{"BTC", "ETH"}) {
+		t.Errorf("next parsed as %v %v %v", percent, coins, ok)
+	}
+	if percent, _, ok := ParseAlertAll(*rebound.CallbackData); !ok || percent != 5 {
+		t.Errorf("rebound parsed as %v %v", percent, ok)
+	}
+	if up := BurstKeyboard("ua", true, 7.5, []string{"SOL"}); up.InlineKeyboard[0][0].Text != "▲ За всіма, ще 7.5%" ||
+		up.InlineKeyboard[1][0].Text != "▼ За відкатом, 7.5%" {
+		t.Errorf("rising: %+v", up)
+	}
+	if long := *BurstKeyboard("ua", false, 12.34, AlertCoins).InlineKeyboard[0][0].CallbackData; !fitsCallback(long) {
+		t.Errorf("callback is too long: %s", long)
+	}
+	for _, data := range []string{"alerts_all_5", "alerts_all_0_BTC", "alerts_all_x_BTC", "alerts_all_5_DOGE", "alerts_all_5_BTC_BTC", "alerts_all_60_BTC", "alerts_all_NaN_BTC", "alerts_set_5_BTC"} {
+		if _, _, ok := ParseAlertAll(data); ok {
+			t.Errorf("accepted %q", data)
+		}
+	}
+}
+
+func TestUndoButtonIsHiddenWhenItDoesNotFit(t *testing.T) {
+	const huge = int64(1) << 60
+	for ids, want := range map[*[]int64]string{{1, 2, 3, 4, 5}: "alerts_undo_BTC_1_2_3_4_5", {huge, huge, huge}: AlertListCallback} {
+		if got := *AlertCreatedKeyboard("ua", "BTC", *ids, 0, 0, false).InlineKeyboard[0][0].CallbackData; got != want {
+			t.Errorf("first button of %v = %s, want %s", *ids, got, want)
+		}
+	}
+}
+
+func TestLevelsCountUsesTheRightForm(t *testing.T) {
+	for count, want := range map[int]string{2: "2 рівні, 2 твої рівні, 2 уровня, 2 твоих уровня", 5: "5 рівнів, 5 твоїх рівнів, 5 уровней, 5 твоих уровней"} {
+		got := strings.Join([]string{LevelsCount("ua", count), YourLevels("ua", count), LevelsCount("ru", count), YourLevels("ru", count)}, ", ")
+		if got != want {
+			t.Errorf("%d = %s, want %s", count, got, want)
+		}
+	}
+	if got := LevelsCount("en", 3) + ", " + YourLevels("en", 3); got != "3 levels, 3 of your levels" {
+		t.Errorf("en = %s", got)
+	}
+}
+
+func TestShareButtons(t *testing.T) {
+	button := ShareCardButton("ua", 123)
+	id, ok := ParseShareQuery(*button.SwitchInlineQuery)
+	if !ok || id != 123 || button.Text != "Переслати другу" {
+		t.Errorf("card button %+v parsed as %d, %v", button, id, ok)
+	}
+	for _, query := range []string{"", "alert", "alert ", "alert x", "alert -1", "btc 5"} {
+		if _, ok := ParseShareQuery(query); ok {
+			t.Errorf("accepted %q", query)
+		}
+	}
+	link := *ShareLinkButton("ua", "BTC +5%. Дійшов до $65 388", "https://t.me/bot?start=ref_a_btc").URL
+	parsed, err := url.Parse(link)
+	if err != nil || strings.Contains(link, "+") || parsed.Query().Get("url") != "https://t.me/bot?start=ref_a_btc" ||
+		!strings.HasPrefix(parsed.Query().Get("text"), "BTC +5%. Дійшов до $65 388\nCryptoPulse") {
+		t.Errorf("share link %s: %v", link, err)
 	}
 }
 
@@ -191,7 +260,7 @@ func TestTriggeredKeyboardContinuesTheMove(t *testing.T) {
 		true:  {"▲ Далі $68\u00a0683", "▼ Відкат $62\u00a0141"},
 		false: {"▼ Далі $62\u00a0141", "▲ Відскок $68\u00a0683"},
 	} {
-		rows := AlertTriggeredKeyboard("ua", "BTC", rising, levels).InlineKeyboard
+		rows := AlertTriggeredKeyboard("ua", "BTC", rising, levels, nil).InlineKeyboard
 		if rows[0][0].Text != want[0] || rows[1][0].Text != want[1] || rows[1][1].Text != "Мої алерти" {
 			t.Errorf("rising=%v buttons: %q, %q, %q", rising, rows[0][0].Text, rows[1][0].Text, rows[1][1].Text)
 		}

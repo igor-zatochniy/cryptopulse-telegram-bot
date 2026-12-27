@@ -14,7 +14,7 @@ url=$(cat "$root/webhook-url")
 answer=$(telegram "$(read_env "$environment" TELEGRAM_APITOKEN)" setWebhook \
   --data-urlencode "url=$url" \
   --data-urlencode "secret_token@"<(read_env "$environment" WEBHOOK_SECRET_TOKEN | tr -d '\n') \
-  --data-urlencode 'allowed_updates=["message","edited_message","callback_query"]')
+  --data-urlencode 'allowed_updates=["message","edited_message","callback_query","inline_query"]')
 if [[ $(json_field ok <<<"$answer") != True ]]; then
   echo "Telegram не ввімкнув webhook: $(json_field description <<<"$answer")" >&2
   exit 1

@@ -450,8 +450,8 @@ func (a *App) sendTelegramReply(job TelegramReplyJob) (int, error) {
 	switch job.Operation {
 	case telegramReplySendMessage:
 		if card != nil {
-			if messageID, handled, err := a.sendCard(job.ChatID, 0, card, job.Text, markup); handled {
-				return messageID, err
+			if sent, handled, err := a.sendCard(job.ChatID, 0, card, job.Text, markup); handled {
+				return sent.MessageID, err
 			}
 		}
 		msg := tgbotapi.NewMessage(job.ChatID, job.Text)
@@ -463,8 +463,8 @@ func (a *App) sendTelegramReply(job TelegramReplyJob) (int, error) {
 		return sentMessage.MessageID, err
 	case telegramReplyEditMessage:
 		if card != nil {
-			if messageID, handled, err := a.sendCard(job.ChatID, job.MessageID, card, job.Text, markup); handled {
-				return messageID, err
+			if sent, handled, err := a.sendCard(job.ChatID, job.MessageID, card, job.Text, markup); handled {
+				return sent.MessageID, err
 			}
 		}
 		params, err := editParams(job.ChatID, job.MessageID, markup)
@@ -474,10 +474,12 @@ func (a *App) sendTelegramReply(job TelegramReplyJob) (int, error) {
 		params["parse_mode"] = "Markdown"
 		if job.PhotoMessage {
 			params["caption"] = job.Text
-			return sentMessageID(a.bot.MakeRequest("editMessageCaption", params))
+			sent, err := sentMessage(a.bot.MakeRequest("editMessageCaption", params))
+			return sent.MessageID, err
 		}
 		params["text"] = job.Text
-		return sentMessageID(a.bot.MakeRequest("editMessageText", params))
+		sent, err := sentMessage(a.bot.MakeRequest("editMessageText", params))
+		return sent.MessageID, err
 	default:
 		return 0, fmt.Errorf("unsupported Telegram reply operation %q", job.Operation)
 	}

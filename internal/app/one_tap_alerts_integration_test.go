@@ -224,7 +224,7 @@ func TestIntegrationEveryAlertScreenReplacesPreviousOne(t *testing.T) {
 }
 
 func TestIntegrationTriggeredAlertOffersNextLevels(t *testing.T) {
-	a, _ := newOneTapApp(t)
+	a, db := newOneTapApp(t)
 	var mu sync.Mutex
 	var texts, markups []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -243,8 +243,9 @@ func TestIntegrationTriggeredAlertOffersNextLevels(t *testing.T) {
 		if n, err := evaluatePriceAlertQuoteForTest(a, "BTCUSDT", price); n != 1 || err != nil {
 			t.Fatalf("trigger at %v: %d, %v", price, n, err)
 		}
+		deliverAllNotificationsForTest(t, a)
+		requireSQL(t, db, `UPDATE notification_jobs SET sent_at = sent_at - INTERVAL '11 minutes'`) // Рівні спрацювали не разом.
 	}
-	deliverAllNotificationsForTest(t, a)
 	mu.Lock()
 	defer mu.Unlock()
 	if len(texts) != 2 {

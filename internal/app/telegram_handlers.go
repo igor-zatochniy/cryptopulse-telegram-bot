@@ -185,7 +185,7 @@ func (a *App) processTelegramUpdateWithDB(
 				return err
 			}
 			if replaced {
-				reply.text = strings.Replace(reply.text, "\n\n", "\n\n"+apptelegram.AlertText(lang, "replaced")+"\n", 1)
+				reply.addNote(apptelegram.AlertText(lang, "replaced"))
 			}
 		}
 		a.sendScreen(ctx, chatID, reply)
@@ -193,8 +193,13 @@ func (a *App) processTelegramUpdateWithDB(
 	}
 
 	cmd := strings.ToLower(update.Message.Command())
-	if cmd == "stats" && !a.isOwner(chatID) {
+	// У групі команда без @імені могла бути для іншого бота.
+	addressed := chatID > 0 || strings.Contains(update.Message.CommandWithAt(), "@")
+	switch {
+	case cmd == "stats" && !a.isOwner(chatID):
 		cmd = "" // Для всіх, крім власника, такої команди немає.
+	case cmd == "stop" && !addressed:
+		return nil
 	}
 	switch cmd {
 	case "settings":
@@ -263,6 +268,12 @@ func (a *App) processTelegramUpdateWithDB(
 		}
 		appmetrics.DBOperationsTotal.WithLabelValues("unsubscribe", "success").Inc()
 		a.sendScreen(ctx, chatID, a.subscriptionOffScreen(lang))
+	case "stop":
+		reply, err := a.stopScreen(ctx, db, chatID, lang)
+		if err != nil {
+			return err
+		}
+		a.sendScreen(ctx, chatID, reply)
 	case "interval", "time":
 		reply, err := a.scheduleCommandScreen(ctx, db, chatID, lang, strings.TrimSpace(update.Message.CommandArguments()))
 		if err != nil {
@@ -274,8 +285,7 @@ func (a *App) processTelegramUpdateWithDB(
 	case "price":
 		a.sendScreen(ctx, chatID, a.startScreen(chatID, lang, time.Now().UTC()))
 	default:
-		// У групі команда без @імені могла бути для іншого бота.
-		if chatID > 0 || strings.Contains(update.Message.CommandWithAt(), "@") {
+		if addressed {
 			a.sendScreen(ctx, chatID, a.helpScreen(chatID, lang, "no_command"))
 		}
 	}
