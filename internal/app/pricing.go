@@ -180,18 +180,10 @@ func (a *App) fetchDayOpen(ctx context.Context, symbol string) (float64, error) 
 	return parseMarketPrice(data.OpenPrice)
 }
 
+// fetchAndCachePrices запитує ціни, яких зараз немає в потоці, а ціни з потоку зберігає в БД для наступного запуску.
 func (a *App) fetchAndCachePrices(ctx context.Context) {
-	defer func() {
-		// Уже зафіксовані перетини обробляємо навіть без нових цін або після вимкнення створення alerts.
-		triggered, err := a.processPriceAlertCrossings(ctx)
-		if err != nil && ctx.Err() == nil {
-			appmetrics.DBOperationsTotal.WithLabelValues("evaluate_price_alerts", "error").Inc()
-			slog.Error("failed to process price alert crossings", "error", err)
-		}
-		if triggered > 0 {
-			notify(a.alertSignal)
-		}
-	}()
+	// Уже зафіксовані перетини обробляємо навіть без нових цін або після вимкнення створення alerts.
+	defer a.deliverPriceAlertCrossings(ctx)
 	var observationStartedAt time.Time
 	if a.priceAlertsEnabled {
 		var err error
@@ -207,6 +199,14 @@ func (a *App) fetchAndCachePrices(ctx context.Context) {
 		wg.Add(1)
 		go func(c struct{ Symbol, Label string }) {
 			defer wg.Done()
+
+			if entry, ok := a.priceCache.Load(c.Symbol); ok && a.priceIsStreamed(c.Symbol) {
+				if _, err := a.persistObservedMarketPrice(ctx, c.Symbol, entry.Current, time.Time{}); err != nil && ctx.Err() == nil {
+					appmetrics.DBOperationsTotal.WithLabelValues("price_upsert", "error").Inc()
+					slog.Error("failed to persist streamed price", "symbol", c.Symbol, "error", err)
+				}
+				return
+			}
 
 			url := fmt.Sprintf("https://api.binance.com/api/v3/ticker/price?symbol=%s", c.Symbol)
 			req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
@@ -297,6 +297,17 @@ func (a *App) fetchAndCachePrices(ctx context.Context) {
 	}
 	wg.Wait()
 	a.observePriceAges(time.Now().UTC())
+}
+
+func (a *App) deliverPriceAlertCrossings(ctx context.Context) {
+	triggered, err := a.processPriceAlertCrossings(ctx)
+	if err != nil && ctx.Err() == nil {
+		appmetrics.DBOperationsTotal.WithLabelValues("evaluate_price_alerts", "error").Inc()
+		slog.Error("failed to process price alert crossings", "error", err)
+	}
+	if triggered > 0 {
+		notify(a.alertSignal)
+	}
 }
 
 // Межу спостереження беремо з БД до HTTP-запитів, а не після затриманого запису ціни.

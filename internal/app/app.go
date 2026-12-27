@@ -158,9 +158,12 @@ type App struct {
 	updateSignals []chan struct{}
 	replySignal   chan struct{}
 	alertSignal   chan struct{}
-	producerMu    sync.Mutex
-	producerWG    sync.WaitGroup
-	shuttingDown  bool
+	// streamedAt — час останньої свічки кожної монети з потоку Binance.
+	streamedAt       sync.Map
+	priceStreamHosts []string
+	producerMu       sync.Mutex
+	producerWG       sync.WaitGroup
+	shuttingDown     bool
 }
 
 func (a *App) lockDatabase() *sql.DB {

@@ -89,6 +89,9 @@ func Run(ctx context.Context, cfg config.Config) error {
 		application.startPriceTicker(runCtx)
 	})
 	startTracked(&runtimeWG, func() {
+		application.startPriceStream(runCtx)
+	})
+	startTracked(&runtimeWG, func() {
 		application.startMarketStatsTicker(runCtx)
 	})
 	startTracked(&runtimeWG, func() {

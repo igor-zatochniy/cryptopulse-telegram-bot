@@ -64,6 +64,13 @@ var (
 		},
 		[]string{"symbol", "status"},
 	)
+	PriceStreamConnectionsTotal = promauto.NewCounterVec(
+		prometheus.CounterOpts{
+			Name: "cryptopulse_price_stream_connections_total",
+			Help: "Total number of Binance price stream connections by status: opened, closed or failed.",
+		},
+		[]string{"status"},
+	)
 	NBURequestsTotal = promauto.NewCounterVec(
 		prometheus.CounterOpts{
 			Name: "cryptopulse_nbu_requests_total",

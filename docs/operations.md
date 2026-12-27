@@ -12,7 +12,7 @@ Telegram Webhook
         v
 Koyeb Web Service  --->  Telegram Bot API
         |
-        +----------->  Binance Public API
+        +----------->  Binance Public API (WebSocket + REST)
         |
         v
 Hetzner PostgreSQL
@@ -356,6 +356,9 @@ SELECT status, COUNT(*) FROM price_alerts GROUP BY status ORDER BY status;
 Якщо за ввімкнених алертів отримати час початку циклу не вдалося, нові ціни в цьому циклі не приймаються.
 Уже збережені перетини обробляються незалежно від результату нового запиту Binance та feature flag.
 
+Поки працює потік цін, рівні перевіряються за секундними свічками. Свічка не активує алерт, створений менш ніж за
+секунду до її початку: запас покриває затримку мережі, а годинники Binance і сервера не порівнюються.
+
 Перед поверненням до binary, що не підтримує алерти: вимкніть прапорець на всіх replicas, дочекайтеся
 завершення старих evaluator-ів, дайте новим workers обробити чергу або явно скасуйте алерти в меню.
 Переконайтеся, що запит нижче повертає `0`, і лише тоді перемикайте код:
@@ -573,6 +576,7 @@ curl -H "Authorization: Bearer $METRICS_SECRET" \
 - `cryptopulse_telegram_send_errors_total`
 - `cryptopulse_telegram_replies_total`
 - `cryptopulse_binance_requests_total`
+- `cryptopulse_price_stream_connections_total`
 - `cryptopulse_nbu_requests_total`
 - `cryptopulse_price_age_seconds`
 - `cryptopulse_db_pool_connections`
@@ -587,6 +591,7 @@ curl -H "Authorization: Bearer $METRICS_SECRET" \
 - backlog у `telegram_updates` зі статусами `pending` або `processing`;
 - backlog у `telegram_replies` зі статусами `pending` або `sending`;
 - `binance_requests_total{status!="success"}`;
+- `price_stream_connections_total{status="failed"}`, якщо зростає довше кількох хвилин;
 - `nbu_requests_total{status="error"}` довше за кілька годин;
 - `price_age_seconds > 60`, що означає застарілі ринкові дані;
 - зростання `db_pool_wait_count` або тривале `in_use == max_open`, що означає нестачу connection budget;
@@ -675,12 +680,19 @@ sudo -u postgres psql -d <database_name> -c "SELECT status, COUNT(*) FROM telegr
 
 ### Binance Prices Are Stale
 
-1. Перевірити logs на `binance`.
+1. Перевірити logs на `price stream` і `binance`. `price stream is live` означає, що ціни надходять щосекунди;
+   `price stream closed, reconnecting` раз на добу — норма: Binance закриває кожне з'єднання через 24 години.
+   `price stream is unavailable` означає, що ціни запитуються раз на 15 секунд, доки бот пробує підключитися знову
+   (з паузою до 30 секунд, по черзі до `stream.binance.com:9443` і `data-stream.binance.vision`).
 2. Перевірити metrics:
 
 ```text
+cryptopulse_price_stream_connections_total
 cryptopulse_binance_requests_total
+cryptopulse_price_age_seconds
 ```
+
+   Під час роботи потоку `cryptopulse_binance_requests_total{status="success"}` не зростає: запити цін не потрібні.
 
 3. Перевірити price cache у DB:
 
