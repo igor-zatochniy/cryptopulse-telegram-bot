@@ -5,6 +5,8 @@ umask 077
 
 live_bot=btc_eth_usdt_bot
 environment=/opt/cryptopulse/test.env
+# shellcheck source=telegram.sh
+source /opt/cryptopulse/repo/deploy/hetzner/telegram.sh
 
 read -rsp 'Встав токен тестового бота і натисни Enter (символів не видно): ' token
 echo
@@ -13,10 +15,7 @@ if [[ ! $token =~ ^[0-9]{6,12}:[A-Za-z0-9_-]{30,50}$ ]]; then
   exit 1
 fi
 
-# Адресу з токеном передаємо через stdin, щоб її не було видно в списку процесів.
-username=$(printf 'url = "https://api.telegram.org/bot%s/getMe"\n' "$token" |
-  curl --silent --max-time 15 --config - |
-  python3 -I -c 'import json, sys; print(json.load(sys.stdin).get("result", {}).get("username", ""))')
+username=$(telegram "$token" getMe | json_field result.username)
 if [[ -z $username ]]; then
   echo 'Telegram не прийняв цей токен.' >&2
   exit 1

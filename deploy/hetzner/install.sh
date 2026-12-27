@@ -33,5 +33,7 @@ ENV
 fi
 
 ln -sfn "$source/test-token.sh" /usr/local/sbin/cryptopulse-test-token
+ln -sfn "$source/live-switch.sh" /usr/local/sbin/cryptopulse-live-switch
+ln -sfn "$source/live-rollback.sh" /usr/local/sbin/cryptopulse-live-rollback
 docker build --quiet --tag cryptopulse-telegram-bot:test "$root/repo" >/dev/null
 echo 'ready: run cryptopulse-test-token to start the test bot'

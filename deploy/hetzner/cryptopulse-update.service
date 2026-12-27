@@ -1,0 +1,9 @@
+[Unit]
+Description=Update the live CryptoPulse bot from the main branch
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/cryptopulse/repo/deploy/hetzner/update.sh live
+TimeoutStartSec=20min

@@ -1,0 +1,31 @@
+# Робочий бот. База — PostgreSQL цього ж сервера, відкритих портів немає.
+name: cryptopulse
+
+services:
+  bot:
+    image: cryptopulse-telegram-bot:live
+    restart: unless-stopped
+    env_file: /opt/cryptopulse/live.env
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    mem_limit: 512m
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 45s
+    healthcheck:
+      test: ["CMD", "/bot", "healthcheck"]
+      interval: 10s
+      timeout: 5s
+      start_period: 60s
+      start_interval: 1s
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: "3" }
+
+networks:
+  default:
+    # Цю підмережу дозволено в pg_hba.conf, тому вона фіксована.
+    ipam:
+      config:
+        - subnet: 172.30.57.0/24

@@ -244,6 +244,10 @@ git clone https://github.com/igor-zatochniy/cryptopulse-telegram-bot /opt/crypto
 
 `update.sh test` збирає останній коміт `main`, але тільки якщо всі перевірки GitHub зелені. Коли нова версія не стартує, повертається попередня.
 
+Робочого бота переводить на сервер команда `cryptopulse-live-switch`. Вона просить токен і `WEBHOOK_SECRET_TOKEN` попереднього хостингу, робить копію бази, створює окрему роль `cryptopulse_app` з доступом лише з підмережі бота, збирає й запускає його. Якщо бот не стартує, webhook повертається автоматично. Щоб повернутися вручну, виконайте `cryptopulse-live-rollback`; попередній хостинг у цей час має працювати.
+
+Після переведення `cryptopulse-update.timer` кожні дві хвилини перевіряє `main` і сам ставить нову версію. Журнал: `journalctl -u cryptopulse-update`, журнал бота: `docker logs cryptopulse-bot-1`.
+
 Без webhook бот працює в режимі `TELEGRAM_POLLING=true`: сам забирає повідомлення і щохвилини створює заплановані повідомлення. Одночасно в цьому режимі має працювати лише один екземпляр з одним токеном.
 
 ## Health Checks
