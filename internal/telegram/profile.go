@@ -19,13 +19,12 @@ var profiles = map[string]Profile{
 			"BTC, ETH, SOL and BNB in dollars and hryvnias. Checked every second.\n\n" +
 			"Free, up to 10 alerts at a time. No sign-up, no wallet or keys needed.",
 	},
-	"ru": {
-		About: "Напишу, когда BTC, ETH, SOL или BNB дойдёт до твоей цены. В $ и ₴, бесплатно. Разработчик: @zatochniy",
-		Description: "Выбери монету и уровень цены. Когда цена до него дойдёт, я напишу, даже в три часа ночи.\n\n" +
-			"BTC, ETH, SOL и BNB в долларах и гривне. Проверяю каждую секунду.\n\n" +
-			"Бесплатно, до 10 алертов одновременно. Без регистрации, кошелёк и ключи не нужны.",
-	},
 }
 
-// BotProfile повертає тексти профілю мовою lang.
-func BotProfile(lang string) Profile { return profiles[lang] }
+// BotProfile повертає тексти профілю: англійські для англійської мови Telegram, для решти, зокрема російської, — українські.
+func BotProfile(lang string) Profile {
+	if profile, ok := profiles[lang]; ok {
+		return profile
+	}
+	return profiles["ua"]
+}

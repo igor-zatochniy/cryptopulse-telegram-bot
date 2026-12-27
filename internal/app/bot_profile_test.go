@@ -15,7 +15,7 @@ import (
 )
 
 func TestProfileIsWrittenOnceInEveryLanguage(t *testing.T) {
-	stored := map[string]string{"description:en": "Old text"}
+	stored := map[string]string{"description:en": "Old text", "description:ru": "Старый текст"}
 	writes := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		method := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
@@ -51,7 +51,7 @@ func TestProfileIsWrittenOnceInEveryLanguage(t *testing.T) {
 	if writes != 8 {
 		t.Errorf("%d writes, want 8: two texts in four locales, once", writes)
 	}
-	for code, lang := range map[string]string{"": "ua", "uk": "ua", "en": "en", "ru": "ru"} {
+	for code, lang := range map[string]string{"": "ua", "uk": "ua", "en": "en", "ru": "ua"} {
 		want := apptelegram.BotProfile(lang)
 		if stored["short_description:"+code] != want.About || stored["description:"+code] != want.Description {
 			t.Errorf("profile for %q: %q, %q", code, stored["short_description:"+code], stored["description:"+code])
@@ -60,7 +60,7 @@ func TestProfileIsWrittenOnceInEveryLanguage(t *testing.T) {
 }
 
 func TestProfileFitsTelegramAndMatchesTheBot(t *testing.T) {
-	for _, lang := range []string{"ua", "en", "ru"} {
+	for _, lang := range []string{"ua", "en"} {
 		profile := apptelegram.BotProfile(lang)
 		about, description := len(utf16.Encode([]rune(profile.About))), len(utf16.Encode([]rune(profile.Description)))
 		if about == 0 || about > 120 || description == 0 || description > 512 {
