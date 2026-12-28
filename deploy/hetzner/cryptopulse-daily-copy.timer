@@ -1,0 +1,9 @@
+[Unit]
+Description=Encrypted copy of the CryptoPulse database every day
+
+[Timer]
+OnCalendar=*-*-* 10:05:00 Europe/Kyiv
+Persistent=true
+
+[Install]
+WantedBy=timers.target

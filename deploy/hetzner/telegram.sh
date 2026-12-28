@@ -22,3 +22,16 @@ print(value)' "$1"
 read_env() {
   sed -n "s/^$2=//p" "$1" | tail -n 1
 }
+
+# signal ADDRESS [PROBLEM]: сигнал для Site Checker, що все гаразд, або назва проблеми. Без адреси нічого не робить.
+# Адреса — секрет, тому її теж передаємо через stdin.
+signal() {
+  local address=$1 problem=${2:-}
+  [[ -n $address ]] || return 0
+  if [[ -n $problem ]]; then
+    printf 'url = "%s/fail"\n' "$address"
+  else
+    printf 'url = "%s"\n' "$address"
+  fi | curl --silent --show-error --fail --max-time 15 --retry 4 --retry-all-errors --output /dev/null --config - \
+    ${problem:+--data-raw "$problem"}
+}
