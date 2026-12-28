@@ -3,6 +3,7 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
 
@@ -28,6 +29,8 @@ type Config struct {
 	TelegramPolling bool
 	// OwnerChatID — особистий чат, якому доступний звіт /stats; 0 вимикає звіт.
 	OwnerChatID int64
+	// HealthSignalURL — секретна адреса, яку бот щохвилини викликає, поки справно працює; порожня вимикає сигнал.
+	HealthSignalURL string
 }
 
 // Load читає локальний .env, якщо він існує, та перевіряє обов'язкові змінні.
@@ -64,6 +67,10 @@ func Load() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	healthSignalURL, err := optionalSignalURL("HEALTH_SIGNAL_URL")
+	if err != nil {
+		return Config{}, err
+	}
 	cfg := Config{
 		DatabaseURL:           os.Getenv("DATABASE_URL"),
 		TelegramToken:         os.Getenv("TELEGRAM_APITOKEN"),
@@ -76,6 +83,7 @@ func Load() (Config, error) {
 		PriceCardsEnabled:     cardsEnabled,
 		TelegramPolling:       polling,
 		OwnerChatID:           ownerChatID,
+		HealthSignalURL:       healthSignalURL,
 	}
 
 	required := []struct {
@@ -131,6 +139,23 @@ func optionalChatID(name string) (int64, error) {
 		return 0, fmt.Errorf("%s must be the ID of a private chat", name)
 	}
 	return value, nil
+}
+
+// optionalSignalURL не повторює значення в помилці: адреса є секретом, а помилка потрапляє в журнал.
+func optionalSignalURL(name string) (string, error) {
+	raw := os.Getenv(name)
+	if raw == "" {
+		return "", nil
+	}
+	address, err := url.Parse(raw)
+	if err != nil || address.Host == "" || address.RawQuery != "" || address.Fragment != "" {
+		return "", fmt.Errorf("%s must be a full address without a query", name)
+	}
+	local := address.Hostname() == "localhost" || address.Hostname() == "127.0.0.1" || address.Hostname() == "host.docker.internal"
+	if address.Scheme != "https" && (address.Scheme != "http" || !local) {
+		return "", fmt.Errorf("%s must start with https://", name)
+	}
+	return raw, nil
 }
 
 func optionalPositiveInt(name string, defaultValue int) (int, error) {

@@ -49,6 +49,7 @@ func (a *App) startTelegramPolling(ctx context.Context) {
 		next, err := a.pollTelegramUpdates(ctx, &poller, offset)
 		offset = next
 		if err == nil {
+			a.polledAt.Store(time.Now().UnixNano())
 			attempt = 0
 			continue
 		}

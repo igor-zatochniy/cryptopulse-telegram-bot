@@ -62,6 +62,7 @@ if ! grep -qxF "$rule" "$hba"; then
 fi
 
 owner_chat=$(read_env "$environment" OWNER_CHAT_ID 2>/dev/null || true)
+health_signal=$(read_env "$environment" HEALTH_SIGNAL_URL 2>/dev/null || true)
 cat >"$environment" <<ENV
 DATABASE_URL=postgres://$app_role:$password@host.docker.internal:5432/$database?sslmode=require
 PORT=8080
@@ -70,6 +71,7 @@ PRICE_CARDS_ENABLED=true
 TELEGRAM_POLLING=true
 TELEGRAM_APITOKEN=$token
 OWNER_CHAT_ID=$owner_chat
+HEALTH_SIGNAL_URL=$health_signal
 WEBHOOK_SECRET_TOKEN=$webhook_secret
 CRON_SECRET=$(openssl rand -hex 24)
 METRICS_SECRET=$(openssl rand -hex 24)

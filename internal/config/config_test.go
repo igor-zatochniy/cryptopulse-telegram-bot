@@ -1,6 +1,7 @@
 package config
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/igor-zatochniy/cryptopulse-telegram-bot/internal/workers"
@@ -74,6 +75,7 @@ func setRequiredEnvironment(t *testing.T) {
 	t.Setenv("PRICE_ALERTS_ENABLED", "")
 	t.Setenv("PRICE_CARDS_ENABLED", "")
 	t.Setenv("OWNER_CHAT_ID", "")
+	t.Setenv("HEALTH_SIGNAL_URL", "")
 }
 
 func TestOwnerChatIDIsOptionalPrivateChat(t *testing.T) {
@@ -135,5 +137,28 @@ func TestLoadKeepsTheWebhookUnlessPollingIsRequested(t *testing.T) {
 	t.Setenv("TELEGRAM_POLLING", "yes please")
 	if _, err := Load(); err == nil {
 		t.Error("expected an error for a value that is not a boolean")
+	}
+}
+
+func TestHealthSignalURL(t *testing.T) {
+	setRequiredEnvironment(t)
+	for value, valid := range map[string]bool{
+		"":                                      true,
+		"https://checks.example.com/ping/code1": true,
+		"https://checks.example.com:8443/ping/code1":  true,
+		"http://host.docker.internal:8080/ping/code1": true,
+		"http://checks.example.com/ping/code1":        false,
+		"checks.example.com/ping/code1":               false,
+		"https:///ping/code1":                         false,
+		"https://checks.example.com/ping?code=code1":  false,
+	} {
+		t.Setenv("HEALTH_SIGNAL_URL", value)
+		cfg, err := Load()
+		if valid && (err != nil || cfg.HealthSignalURL != value) {
+			t.Errorf("%q must be accepted, got %q and %v", value, cfg.HealthSignalURL, err)
+		}
+		if !valid && (err == nil || strings.Contains(err.Error(), "code1")) {
+			t.Errorf("%q must be refused without showing it, got %v", value, err)
+		}
 	}
 }

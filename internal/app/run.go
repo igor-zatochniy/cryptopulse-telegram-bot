@@ -127,6 +127,12 @@ func Run(ctx context.Context, cfg config.Config) error {
 		})
 	}
 
+	if cfg.HealthSignalURL != "" {
+		startTracked(&runtimeWG, func() {
+			application.startHealthSignal(runCtx, cfg.HealthSignalURL, cfg.TelegramPolling)
+		})
+	}
+
 	server := httpserver.New(cfg.Port, application.Handler())
 	serverErr := make(chan error, 1)
 	startTracked(&runtimeWG, func() {

@@ -117,6 +117,9 @@ func TestIntegrationPollingTakesOverFromTheWebhookAndLosesNothing(t *testing.T) 
 		t.Fatal("polling does not stop with the process")
 	}
 
+	if age := time.Since(time.Unix(0, a.polledAt.Load())); age > 10*time.Second {
+		t.Errorf("the last answer of getUpdates is %s old: the health signal would call Telegram silent", age)
+	}
 	if telegram.dropPending != "false" {
 		t.Errorf("drop_pending_updates = %q: messages sent during the switch would be lost", telegram.dropPending)
 	}

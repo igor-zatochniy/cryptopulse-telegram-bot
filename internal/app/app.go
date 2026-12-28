@@ -160,7 +160,9 @@ type App struct {
 	replySignal   chan struct{}
 	alertSignal   chan struct{}
 	// streamedAt — час останньої свічки кожної монети з потоку Binance.
-	streamedAt       sync.Map
+	streamedAt sync.Map
+	// polledAt — час останньої вдалої відповіді getUpdates, у наносекундах.
+	polledAt         atomic.Int64
 	priceStreamHosts []string
 	producerMu       sync.Mutex
 	producerWG       sync.WaitGroup
